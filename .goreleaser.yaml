@@ -1,0 +1,115 @@
+# GoReleaser v2: one command runs validation, generates icon resources, builds
+# three platform binaries, compresses them with UPX, and packages the release
+# assets.
+#
+#   goreleaser build --snapshot --clean        # local binaries only; no archives
+#   goreleaser release --snapshot --clean      # local archives/checksums; no publish
+#   goreleaser release --clean                 # CI release; the workflow creates the tag
+#
+# This file centralizes every manual build step:
+#   1. before hooks: run the full test suite, generate Windows icon resources
+#      from icon.png in the repository root, and verify that upx is available;
+#   2. builds: CGO off + -trimpath (reproducible paths) + -s -w (strip symbols),
+#      with -H windowsgui on Windows so a double-click does not open a console;
+#   3. builds.hooks.post: compress each binary with upx --best right after
+#      linking;
+#   4. archives/checksums: platform archives and one checksum file;
+#   5. release: publish the assets to GitHub Releases (CI only).
+version: 2
+
+project_name: tcp-log-collector
+
+before:
+  hooks:
+    # Run the full test suite first: any failure aborts the release. -p 1 avoids
+    # intermittent access violations when the Go linker spawns many Windows
+    # subprocesses at once.
+    - go test -p 1 ./...
+    # Generate Windows icon resources. The _windows_amd64 suffix restricts the
+    # resource to that target, so Linux and macOS builds do not link it.
+    - go run ./scripts/winres -arch amd64
+    # Fail immediately on a missing template instead of shipping a broken build.
+    - go build ./...
+    # The embedded UI icon must match icon.png in the repository root.
+    - go run ./scripts/checkicon
+    # UPX compresses the finished binaries; fail if it is not installed rather
+    # than shipping uncompressed artifacts.
+    - upx --version
+
+# The application version lives in main.go (var version). Do not add linker -X
+# overrides for main.version here: GoReleaser must not change it.
+builds:
+  - id: windows-amd64
+    main: .
+    binary: tcp-log-collector
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    # GUI subsystem: double-clicking starts without a console window. Windows
+    # targets only.
+    ldflags:
+      - -s -w
+      - -H windowsgui
+    goos:
+      - windows
+    goarch:
+      - amd64
+    hooks:
+      post:
+        - upx --best {{ .Path }}
+
+  - id: linux-amd64
+    main: .
+    binary: tcp-log-collector
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - linux
+    goarch:
+      - amd64
+    hooks:
+      post:
+        - upx --best {{ .Path }}
+
+  - id: darwin-arm64
+    main: .
+    binary: tcp-log-collector
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - darwin
+    goarch:
+      - arm64
+    hooks:
+      post:
+        - upx --best --force-macos {{ .Path }}
+
+# Platform archives: zip for Windows, tar.gz for Linux and macOS.
+archives:
+  - formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+
+changelog:
+  disable: true
+
+# CI publishes the release; .github/workflows/release.yml creates the
+# v<version> tag from the main.go version before running `goreleaser release`.
+release:
+  draft: false
+  prerelease: auto

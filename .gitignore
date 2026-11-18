@@ -1,0 +1,17 @@
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+/data/
+rsrc_windows_*.syso
+# Ignore AI agent files
+.claude
+.codex
+.cursor
+.gemini
+.windsurf
+.opencode
+.kiro
+.zcode
+.workbuddy

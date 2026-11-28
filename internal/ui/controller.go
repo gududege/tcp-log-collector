@@ -7,6 +7,8 @@ import (
 	"errors"
 	"time"
 
+	"tcp-log-collector/internal/config"
+	"tcp-log-collector/internal/plc"
 	"tcp-log-collector/internal/rawlog"
 )
 
@@ -248,6 +250,28 @@ type Controller interface {
 	DeleteConnection(id string) error
 	StartConnection(id string) error
 	StopConnection(id string) error
+
+	// Variables page (PLC S7 / OPC UA variable read/write). Connections are
+	// never dialed automatically: ConnectPLC is the only explicit entry.
+	VariableTabs() config.Variables
+	SaveVariableTabs(v config.Variables) error
+	ConnectPLC(id string) error
+	DisconnectPLC(id string) error
+	// PLCStatuses returns the runtime snapshots (state + latest values) to poll.
+	PLCStatuses() []plc.Status
+	ReadPLCVar(connID, varID string) error
+	WritePLCVar(connID, varID, value string) error
+	// PausePLCVar pauses or resumes the auto poll of one variable (the read
+	// button toggle); it returns quickly and is safe on the UI thread.
+	PausePLCVar(connID, varID string, paused bool) error
+	// BrowseOPCUA lists one level of the address space below parent (empty =
+	// Objects). It may block on network IO — call it off the UI thread.
+	BrowseOPCUA(connID, parent string) ([]plc.BrowseNode, error)
+	// OPCUANodeType resolves the data type of one node. A node that cannot be
+	// bound returns typ "" with selectable false; reason names why (struct or
+	// array) so the UI can show a targeted hint. May block — call off the UI
+	// thread.
+	OPCUANodeType(connID, nodeID string) (typ string, selectable bool, reason string, err error)
 
 	Stop()
 }

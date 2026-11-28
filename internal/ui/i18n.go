@@ -25,7 +25,7 @@ func (a *App) t(key string) string {
 }
 
 // pageTitleKeys are the message keys for page names (in Page order).
-var pageTitleKeys = [...]string{Label_Page_Dashboard, Label_Page_Connections, Label_Page_LogViewer, Label_Page_SQLExplorer, Label_Page_Protocols, Label_Page_Settings}
+var pageTitleKeys = [...]string{Label_Page_Dashboard, Label_Page_Connections, Label_Page_LogViewer, Label_Page_SQLExplorer, Label_Page_Protocols, Label_Page_Variables, Label_Page_Settings}
 
 // pageTitle returns the page name used by navigation and the title bar.
 func (a *App) pageTitle(p Page) string {
@@ -113,6 +113,7 @@ const (
 	Label_Button_ClearFilter             = "Label_Button_ClearFilter"
 	Label_Button_ClearSort               = "Label_Button_ClearSort"
 	Label_Button_Copy                    = "Label_Button_Copy"
+	Label_Button_Delete                  = "Label_Button_Delete"
 	Label_Button_DeleteConnection        = "Label_Button_DeleteConnection"
 	Label_Button_Export                  = "Label_Button_Export"
 	Label_Button_FirstPage               = "Label_Button_FirstPage"
@@ -380,4 +381,71 @@ const (
 	Label_SettingsTab_SQL         = "Label_SettingsTab_SQL"
 	Label_StatusBar_Compact       = "Label_StatusBar_Compact"
 	Label_StatusBar_Standard      = "Label_StatusBar_Standard"
+)
+
+// Message keys of the Variables page (PLC S7 / OPC UA variable read/write).
+const (
+	Fmt_BrowseTitle        = "Fmt_BrowseTitle"
+	Fmt_ConnNameEmpty      = "Fmt_ConnNameEmpty"
+	Fmt_ConnNameExists     = "Fmt_ConnNameExists"
+	Fmt_TabNameEmpty       = "Fmt_TabNameEmpty"
+	Fmt_TabNameExists      = "Fmt_TabNameExists"
+	Fmt_VarNameEmpty       = "Fmt_VarNameEmpty"
+	Fmt_VarNameExists      = "Fmt_VarNameExists"
+	Fmt_VarTargetExists    = "Fmt_VarTargetExists"
+	Hint_BrowseArray       = "Hint_BrowseArray"
+	Hint_BrowseEmpty       = "Hint_BrowseEmpty"
+	Hint_BrowseNotVariable = "Hint_BrowseNotVariable"
+	Hint_BrowseStruct      = "Hint_BrowseStruct"
+	Hint_ConnFormBusy      = "Hint_ConnFormBusy"
+	Hint_ConnParamsLocked  = "Hint_ConnParamsLocked"
+	Hint_NoPLCConnections  = "Hint_NoPLCConnections"
+	Hint_NoVarTabs         = "Hint_NoVarTabs"
+	Hint_NoVariables       = "Hint_NoVariables"
+	Hint_PollOff           = "Hint_PollOff"
+	Hint_RenameTab         = "Hint_RenameTab"
+
+	Label_Browse_Select        = "Label_Browse_Select"
+	Label_Button_AddVariable   = "Label_Button_AddVariable"
+	Label_Button_AutoOff       = "Label_Button_AutoOff"
+	Label_Button_AutoOn        = "Label_Button_AutoOn"
+	Label_Button_Browse        = "Label_Button_Browse"
+	Label_Button_Connect       = "Label_Button_Connect"
+	Label_Button_Disconnect    = "Label_Button_Disconnect"
+	Label_Button_NewTab        = "Label_Button_NewTab"
+	Label_Button_Read          = "Label_Button_Read"
+	Label_Button_Write         = "Label_Button_Write"
+	Label_Column_Address       = "Label_Column_Address"
+	Label_Column_Interval      = "Label_Column_Interval"
+	Label_Column_Name          = "Label_Column_Name"
+	Label_Column_Type          = "Label_Column_Type"
+	Label_Column_Value         = "Label_Column_Value"
+	Label_Column_Write         = "Label_Column_Write"
+	Label_Dialog_DeleteVarTab  = "Label_Dialog_DeleteVarTab"
+	Label_Field_Auth           = "Label_Field_Auth"
+	Label_Field_Endpoint       = "Label_Field_Endpoint"
+	Label_Field_EndpointHost   = "Label_Field_EndpointHost"
+	Label_Field_EndpointScheme = "Label_Field_EndpointScheme"
+	Label_Field_Password       = "Label_Field_Password"
+	Label_Field_PLCIP          = "Label_Field_PLCIP"
+	Label_Field_PLCType        = "Label_Field_PLCType"
+	Label_Field_Rack           = "Label_Field_Rack"
+	Label_Field_Slot           = "Label_Field_Slot"
+	Label_Field_Username       = "Label_Field_Username"
+	Label_Option_AuthAnonymous = "Label_Option_AuthAnonymous"
+	Label_Option_AuthUsername  = "Label_Option_AuthUsername"
+	Label_Option_PLCTypeCustom = "Label_Option_PLCTypeCustom"
+	Label_Page_Variables       = "Label_Page_Variables"
+	Placeholder_Host           = "Placeholder_Host"
+	Label_Section_AddPLCConn   = "Label_Section_AddPLCConn"
+	Label_Section_Variables    = "Label_Section_Variables"
+	Label_State_Error          = "Label_State_Error"
+	Label_State_VarError       = "Label_State_VarError"
+	Label_State_VarSuccess     = "Label_State_VarSuccess"
+
+	Msg_ConfirmDeletePLCTab  = "Msg_ConfirmDeletePLCTab"
+	Msg_ConfirmDeletePLCConn = "Msg_ConfirmDeletePLCConn"
+	Msg_VariablesSaveFailed  = "Msg_VariablesSaveFailed"
+	Msg_VariablesNameInvalid = "Msg_VariablesNameInvalid"
+	Msg_VariablesInvalid     = "Msg_VariablesInvalid"
 )

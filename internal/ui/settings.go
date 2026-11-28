@@ -206,7 +206,7 @@ func (a *App) settingsGeneralView(c *myui.Context) {
 		optionForm(c, func() {
 			optionFieldDescription(c, a.t(Label_Field_Language), a.t(Msg_AppliedImmediately_Language), func() myui.Element {
 				return naturalRow(c, func() {
-					segment := myui.Segmented(c, &s.languageIdx, languageLabels...).
+					segment := segmented(c, &s.languageIdx, languageLabels...).
 						Label(a.t(Label_Field_Language))
 					if segment.Changed() {
 						a.changeLanguage(s.languageIdx)
@@ -380,7 +380,7 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 			optionField(c, a.t(Label_Field_AppearanceMode), func() myui.Element {
 				return naturalRow(c, func() {
 					appearanceIdx := appearanceIndex(s.ui.Appearance)
-					segment := myui.Segmented(c, &appearanceIdx,
+					segment := segmented(c, &appearanceIdx,
 						a.t(Label_Appearance_FollowSystem),
 						a.t(Label_Appearance_Light),
 						a.t(Label_Appearance_Dark),
@@ -427,7 +427,7 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 		optionForm(c, func() {
 			optionField(c, a.t(Label_Field_Density), func() myui.Element {
 				densityIdx := densityIndex(s.ui.Density)
-				segment := myui.Segmented(c, &densityIdx,
+				segment := segmented(c, &densityIdx,
 					a.t(Label_Density_Compact),
 					a.t(Label_Density_Standard),
 					a.t(Label_Density_Comfortable),
@@ -475,7 +475,7 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 			optionField(c, a.t(Label_Field_StatusBarMode), func() myui.Element {
 				return naturalRow(c, func() {
 					statusIdx := statusBarIndex(s.ui.StatusBarMode)
-					segment := myui.Segmented(c, &statusIdx,
+					segment := segmented(c, &statusIdx,
 						a.t(Label_StatusBar_Standard),
 						a.t(Label_StatusBar_Compact),
 					).Label(a.t(Label_Field_StatusBarMode))
@@ -634,10 +634,13 @@ func (a *App) loadUIPreferences(p UIPreferences) {
 }
 
 // changeLanguage persists and switches the language immediately (hot switch).
+// A failed switch rolls the segmented selection back so the control matches
+// the language actually in effect.
 func (a *App) changeLanguage(index int) {
 	code := languageCode(index)
 	if err := a.ctrl.SetLanguage(code); err != nil {
 		a.set.err = err.Error()
+		a.set.languageIdx = languageIndex(a.ctrl.Settings().Language)
 		return
 	}
 	a.applyLanguage(code)

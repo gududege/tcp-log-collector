@@ -23,7 +23,7 @@ import (
 // version is the application version and the single source of truth.
 // Change it here only; local builds and GoReleaser builds must both use this
 // value. Build configuration must not override it via linker -X flags.
-var version = "0.0.1"
+var version = "0.0.2"
 
 func main() {
 	if err := run(); err != nil {

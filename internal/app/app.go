@@ -15,6 +15,7 @@ import (
 	"tcp-log-collector/internal/config"
 	"tcp-log-collector/internal/logging"
 	"tcp-log-collector/internal/pipeline"
+	"tcp-log-collector/internal/plc"
 	"tcp-log-collector/internal/plugin"
 	_ "tcp-log-collector/internal/protocols/all"
 	"tcp-log-collector/internal/protocols/protocol_a"
@@ -64,6 +65,7 @@ type App struct {
 	registry *plugin.Registry
 	manager  *tcp.Manager
 	rawLog   *rawlog.Hub
+	plcMgr   *plc.Manager
 
 	// saveMu serializes config file writes: settings, connections and saved
 	// queries share a single document.
@@ -140,6 +142,7 @@ func New(opts Options) (*App, error) {
 		alerts:    pipeline.NewAlertStore(),
 		registry:  plugin.Default,
 		rawLog:    rawlog.New(rawlog.Options{Capacity: cfg.LogViewer.MaxRows, Logger: logger}),
+		plcMgr:    plc.NewManager(logger),
 	}
 
 	// Connections: on first start, seed a default Server connection from the
@@ -396,6 +399,10 @@ func (a *App) shutdownOnce() error {
 			"idle_timeouts", snap.IdleTimeouts)
 	}
 
+	// PLC connections of the Variables page exist independently of the
+	// collector's start state and are stopped on every shutdown.
+	a.plcMgr.StopAll()
+
 	a.releaseResources()
 	return nil
 }
@@ -650,6 +657,130 @@ func (a *App) saveConnections() error {
 		}
 		return nil
 	})
+}
+
+// VariableTabs returns a deep copy of the Variables page config.
+func (a *App) VariableTabs() config.Variables {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.Variables.Clone()
+}
+
+// SaveVariableTabs validates and persists the whole Variables section (the UI
+// edits tabs/connections/variables as one document). Afterwards the live PLC
+// manager is synced: deleted connections stop, variable changes update their
+// pollers. Running connections are never touched by a save.
+func (a *App) SaveVariableTabs(v config.Variables) error {
+	if v.Version == 0 {
+		v.Version = config.VariablesVersion
+	}
+	// Normalize repairs are worth a log line: they mean the UI handed over a
+	// document that needed fixing (or config.json was hand-edited).
+	for _, w := range v.Normalize() {
+		a.logger.Warn("variables config normalized on save", "detail", w)
+	}
+	if err := v.Validate(); err != nil {
+		return err
+	}
+	if err := a.applyConfig(func(c *config.App) error {
+		c.Variables = v
+		return nil
+	}); err != nil {
+		return err
+	}
+	a.syncPLCManager()
+	return nil
+}
+
+// syncPLCManager reconciles the live PLC connections with the saved config.
+func (a *App) syncPLCManager() {
+	cfg := a.Config()
+	known := make(map[string]bool)
+	for _, tab := range cfg.Variables.Tabs {
+		for _, conn := range tab.Connections {
+			known[conn.ID] = true
+			a.plcMgr.SetVars(conn.ID, conn.Variables)
+		}
+	}
+	for _, st := range a.plcMgr.Statuses() {
+		if !known[st.ID] {
+			a.plcMgr.Stop(st.ID)
+		}
+	}
+}
+
+// plcParams collects the parameter snapshot and variables of one connection.
+func (a *App) plcParams(id string) (plc.Params, []config.VarDef, bool) {
+	cfg := a.Config()
+	for _, tab := range cfg.Variables.Tabs {
+		for _, conn := range tab.Connections {
+			if conn.ID == id {
+				p := plc.Params{Protocol: conn.Protocol, S7: conn.S7, OPCUA: conn.OPCUA, Name: conn.Name}
+				return p, conn.Variables, true
+			}
+		}
+	}
+	return plc.Params{}, nil, false
+}
+
+// ConnectPLC dials the PLC connection of the Variables page (background;
+// the state is reported via PLCStatuses). Connections are never started
+// automatically: only this explicit call connects.
+func (a *App) ConnectPLC(id string) error {
+	p, vars, ok := a.plcParams(id)
+	if !ok {
+		return fmt.Errorf("connection %s not found", id)
+	}
+	a.plcMgr.Start(id, p, vars)
+	return nil
+}
+
+// DisconnectPLC stops the PLC connection (no-op when not running).
+func (a *App) DisconnectPLC(id string) error {
+	a.plcMgr.Stop(id)
+	return nil
+}
+
+// PLCStatuses returns the runtime snapshots of all PLC connections.
+func (a *App) PLCStatuses() []plc.Status { return a.plcMgr.Statuses() }
+
+// ReadPLCVar performs one manual variable read (background; the value lands
+// in the polled status).
+func (a *App) ReadPLCVar(connID, varID string) error { return a.plcMgr.ReadVar(connID, varID) }
+
+// WritePLCVar parses and writes one variable value (background; the read-back
+// value lands in the polled status).
+func (a *App) WritePLCVar(connID, varID, value string) error {
+	return a.plcMgr.WriteVar(connID, varID, value)
+}
+
+// PausePLCVar pauses or resumes the auto poll of one variable (the read
+// button toggle); it only flips manager state and returns immediately.
+func (a *App) PausePLCVar(connID, varID string, paused bool) error {
+	a.plcMgr.SetPause(connID, varID, paused)
+	return nil
+}
+
+// BrowseOPCUA lists one level of the OPC UA address space below parent
+// (empty = the Objects folder). A connected session is reused; otherwise a
+// temporary session is dialed and closed. This call is synchronous and may
+// block for up to the dial timeout — callers must not run it on the UI thread.
+func (a *App) BrowseOPCUA(connID, parent string) ([]plc.BrowseNode, error) {
+	p, _, ok := a.plcParams(connID)
+	if !ok {
+		return nil, fmt.Errorf("connection %s not found", connID)
+	}
+	return a.plcMgr.Browse(connID, p, parent)
+}
+
+// OPCUANodeType resolves the UI data type of one OPC UA node (same session
+// reuse rules as BrowseOPCUA).
+func (a *App) OPCUANodeType(connID, nodeID string) (string, bool, string, error) {
+	p, _, ok := a.plcParams(connID)
+	if !ok {
+		return "", false, "", fmt.Errorf("connection %s not found", connID)
+	}
+	return a.plcMgr.NodeType(connID, p, nodeID)
 }
 
 // releaseResources closes storage and releases the single-instance lock and the

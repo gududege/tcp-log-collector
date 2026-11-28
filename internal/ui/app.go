@@ -27,11 +27,12 @@ const (
 	PageLogViewer
 	PageSQLExplorer
 	PageProtocols
+	PageVariables
 	PageSettings
 )
 
 // pageIDs are stable IDs for pages and sidebar selections (ui.Sidebar records the selected item as a string).
-var pageIDs = [...]string{"dashboard", "connections", "logs", "sql", "protocols", "settings"}
+var pageIDs = [...]string{"dashboard", "connections", "logs", "sql", "protocols", "variables", "settings"}
 
 func pageFromID(id string) Page {
 	for i, p := range pageIDs {
@@ -74,6 +75,7 @@ type App struct {
 	logs  logViewerState
 	sql   sqlExplorerState
 	proto protocolsState
+	vars  variablesState
 	set   settingsState
 
 	appear  appearance
@@ -213,6 +215,9 @@ func (a *App) SetStartError(err error) {
 // Stop shuts down the background (idempotent); triggered by window close or app exit.
 func (a *App) Stop() {
 	a.stopOnce.Do(func() {
+		// Flush pending Variables edits before shutdown: the debounced save
+		// will never run again. Runs first, while the backend is still alive.
+		a.flushVarsSave()
 		a.stopped.Store(true)
 		a.ctrl.Stop()
 	})
@@ -317,6 +322,7 @@ func (a *App) sidebarBody(c *myui.Context) {
 				{pageIDs[PageLogViewer], lucide.ScrollText(), PageLogViewer},
 				{pageIDs[PageSQLExplorer], lucide.Database(), PageSQLExplorer},
 				{pageIDs[PageProtocols], lucide.BookOpenText(), PageProtocols},
+				{pageIDs[PageVariables], lucide.Variable(), PageVariables},
 			}
 			for _, it := range items {
 				item := myui.SidebarItem(c, it.id, it.icon, a.pageTitle(it.page))
@@ -331,6 +337,11 @@ func (a *App) sidebarBody(c *myui.Context) {
 		})
 	}).Width(220).Grow(1).Background(c.Theme().Background)
 	if sb.Changed() {
+		// Leaving the Variables page: its debounced save only ticks while the
+		// page builds frames, so pending edits are flushed now.
+		if a.page == PageVariables {
+			a.flushVarsSave()
+		}
 		a.page = pageFromID(a.pageSel)
 	}
 }
@@ -359,6 +370,10 @@ func (a *App) SidebarFooter(c *myui.Context) {
 			item.Background(t.SurfaceHover)
 		}
 		if item.Clicked() {
+			// See sidebarBody: flush pending Variables edits before leaving.
+			if a.page == PageVariables {
+				a.flushVarsSave()
+			}
 			a.pageSel = pageIDs[PageSettings]
 			a.page = PageSettings
 		}
@@ -498,6 +513,8 @@ func (a *App) contentBody(c *myui.Context) {
 			a.sqlExplorerView(c)
 		case PageProtocols:
 			a.protocolsView(c)
+		case PageVariables:
+			a.variablesView(c)
 		case PageSettings:
 			a.settingsView(c)
 		}

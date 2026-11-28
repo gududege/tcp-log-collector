@@ -17,6 +17,7 @@ import (
 	"tcp-log-collector/internal/autostart"
 	"tcp-log-collector/internal/config"
 	"tcp-log-collector/internal/logging"
+	"tcp-log-collector/internal/plc"
 	"tcp-log-collector/internal/storage"
 )
 
@@ -817,6 +818,46 @@ func (b *Backend) StartConnection(id string) error { return b.app.StartConnectio
 
 // StopConnection stops a connection.
 func (b *Backend) StopConnection(id string) error { return b.app.StopConnection(id) }
+
+// VariableTabs returns the Variables page config (tabs/connections/variables).
+func (b *Backend) VariableTabs() config.Variables { return b.app.VariableTabs() }
+
+// SaveVariableTabs validates and persists the whole Variables section.
+func (b *Backend) SaveVariableTabs(v config.Variables) error { return b.app.SaveVariableTabs(v) }
+
+// ConnectPLC dials a PLC connection in the background; poll PLCStatuses for state.
+func (b *Backend) ConnectPLC(id string) error { return b.app.ConnectPLC(id) }
+
+// DisconnectPLC stops a PLC connection.
+func (b *Backend) DisconnectPLC(id string) error { return b.app.DisconnectPLC(id) }
+
+// PLCStatuses returns the runtime snapshots of all PLC connections.
+func (b *Backend) PLCStatuses() []plc.Status { return b.app.PLCStatuses() }
+
+// ReadPLCVar performs one manual variable read (background).
+func (b *Backend) ReadPLCVar(connID, varID string) error { return b.app.ReadPLCVar(connID, varID) }
+
+// WritePLCVar writes one variable value (background; read-back follows).
+func (b *Backend) WritePLCVar(connID, varID, value string) error {
+	return b.app.WritePLCVar(connID, varID, value)
+}
+
+// PausePLCVar pauses or resumes the auto poll of one variable.
+func (b *Backend) PausePLCVar(connID, varID string, paused bool) error {
+	return b.app.PausePLCVar(connID, varID, paused)
+}
+
+// BrowseOPCUA lists one level of the OPC UA address space; it may block on
+// network IO and must be called off the UI thread.
+func (b *Backend) BrowseOPCUA(connID, parent string) ([]plc.BrowseNode, error) {
+	return b.app.BrowseOPCUA(connID, parent)
+}
+
+// OPCUANodeType resolves the UI data type of one OPC UA node; it may block on
+// network IO and must be called off the UI thread.
+func (b *Backend) OPCUANodeType(connID, nodeID string) (string, bool, string, error) {
+	return b.app.OPCUANodeType(connID, nodeID)
+}
 
 func (b *Backend) toConfig(c Connection) config.Connection {
 	conn := config.Connection{

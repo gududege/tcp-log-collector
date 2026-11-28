@@ -4,7 +4,9 @@ go 1.27.3
 
 require (
 	github.com/egoist/mygo v0.9.0
+	github.com/gopcua/opcua v0.9.1
 	github.com/oneo-me/onevra/source v0.2026.9
+	github.com/robinson/gos7 v0.0.0-20261116084448-107ef666cfdd
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.61.1
 )

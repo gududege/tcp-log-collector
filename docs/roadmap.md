@@ -13,6 +13,7 @@
 | Phase 3 | 协议插件化 | 已完成 | `ProtocolPlugin`/`Registry`、按连接选择、协议包拆分、旧协议迁移 |
 | Phase 4 | 桌面 UI | 已完成 | mygo + Onevra 六个页面、无窗口验证、后台查询、i18n、主题与显示偏好 |
 | Phase 4.5 | UI 与运维增强 | 已完成 | SQL 工作台增强、Log Viewer 重设计、Protocols 页、开机自启、原始报文日志、库文件迁移、About/版本展示 |
+| Phase 4.6 | PLC 变量调试页 | 已完成 | S7/OPC UA 连接与变量读写、OPC UA 地址浏览与类型识别、独立 `plc.Manager`、唯一性校验与防抖保存 |
 | Phase 5 | 稳定性与性能 | 规划中 | 压测、参数调优、长时间运行观测、数据保留、跨文件查询、查询优化 |
 | 文档体系 | 文档重构 | 已完成 | `docs/requirements.md`、`architecture.md`、`roadmap.md`、`protocols/csv_ascii.md`、`agent.md` |
 
@@ -113,11 +114,30 @@
   - `-trimpath`、`-s -w`、UPX；
   - GitHub Actions 自动发布（按 `main.go` 版本门控，三平台归档 + 校验和）。
 
-## 7. Phase 5：稳定性与性能（规划中）
+## 7. Phase 4.6：PLC 变量调试页（已完成）
+
+这些能力作为独立于采集链路的调试功能加入（Variables 页 + `internal/plc`），已进入当前实现：
+
+- `internal/plc`：
+  - S7（gos7）：ISO-on-TCP 连接、I/Q/M/DB 四区域地址解析（位/字节/字/双字与类型匹配）、大端编解码、位读 `AGReadMulti` / 位写 `AGWriteMulti`（检查 `item.Error`）；
+  - OPC UA（gopcua）：SecurityPolicy=None（字段保留扩展）、匿名/用户名认证、值读写（MaxAge 0）、地址空间浏览与超类型链类型解析；
+  - `Manager`：连接注册表、每变量轮询器、暂停/恢复、值快照、连接错误取消轮询（显式重连恢复）、应用日志（连接/写入值/读写失败）。
+- Variables 页 UI：
+  - 浏览器式 tab 条（双击重命名、× 确认关闭、+ 新建；空配置不自动建 tab）；
+  - 连接卡片（PLC 类型预设、endpoint 前缀下拉 + IP:port、已连接参数锁定、名称/目标内联查重）；
+  - 变量网格（名称/地址/类型/周期秒/当前值/写值/读写/删除，删除防抖，写值实时格式校验）；
+  - OPC UA 浏览弹窗（懒加载树、单请求多引用类型、UDT 展开选成员、数组提示、选择回填）；
+  - 800ms 防抖保存 + 切页/退出 flush；非法名称/重复目标阻止保存。
+- 持久化：`config.json → variables` 段；启动只加载定义、永不自动连接。
+- 测试：plc/config/ui 三层单元测试；OPC UA e2e（`PLC_E2E=1` + gopcua node_server）；已在真实西门子服务器上验证浏览、类型识别与读写回读。
+
+验收：`go test -p 1 ./...` 通过；`go vet ./...` 通过；真实 OPC UA 服务器实测浏览/类型识别/写回读正常。
+
+## 8. Phase 5：稳定性与性能（规划中）
 
 **目标**：在真实设备规模与长时间运行下验证稳定性，完成数据生命周期管理。
 
-### 7.1 并发压测与参数调优
+### 8.1 并发压测与参数调优
 
 - 基准：10 条/秒持续 + 突发（如 10k 条瞬时注入），多 Server + 多 Client 并发。
 - 观察：队列积压、接收速率、Writer 提交延迟、SQLite 文件增长、CPU/内存。
@@ -130,13 +150,13 @@
 - 突发后队列能在可接受时间内回落；
 - 轮转期间无数据丢失，Dashboard 计数一致。
 
-### 7.2 长时间运行与观测
+### 8.2 长时间运行与观测
 
 - 7×24 运行：goroutine 数、句柄数、只读连接 LRU、Hub 内存、日志文件大小。
 - 增加必要的运行指标/日志（不引入重型监控依赖）。
 - 验证窗口最小化/恢复、系统休眠/唤醒、网络闪断后的恢复。
 
-### 7.3 数据保留（按文件删除）
+### 8.3 数据保留（按文件删除）
 
 - Settings 增加保留策略：按天数或文件数删除过期 `logs_*.db`（含 `-wal`/`-shm`）。
 - 删除前确认文件未被只读连接占用；失败重试与告警。
@@ -149,7 +169,7 @@
 - 删除失败有日志与告警，不阻塞采集；
 - SQL Explorer 文件下拉不再列出已删除文件。
 
-### 7.4 跨文件查询（ATTACH）
+### 8.4 跨文件查询（ATTACH）
 
 - SQL Explorer 支持选择多个库文件或「全部文件」，通过 `ATTACH` 联合查询。
 - 结果需带来源文件名；分页/COUNT/导出适配。
@@ -160,13 +180,13 @@
 - 可跨文件按时间/来源查询，结果标注文件；
 - 单文件查询行为不变；只读约束不被绕过。
 
-### 7.5 查询与 UI 优化
+### 8.5 查询与 UI 优化
 
 - 大数据量下的 COUNT 优化（可选近似/缓存）、分页稳定性、列宽/排序记忆。
 - Log Viewer 高频数据下的渲染与内存优化（虚拟列表、行宽缓存）。
 - 导出大结果集时的内存占用与进度反馈。
 
-## 8. 后续候选（Backlog）
+## 9. 后续候选（Backlog）
 
 按优先级排序，未承诺版本：
 
@@ -183,7 +203,7 @@
 | P3 | 插件动态加载 | WASM/插件机制；当前明确不做 |
 | P3 | 指标导出 | Prometheus/OpenTelemetry 等；当前仅 Dashboard 与日志 |
 
-## 9. 发布与版本
+## 10. 发布与版本
 
 - 推送 `main` 后，GitHub Actions `.github/workflows/release.yml` 读取 `main.go` 的 `version`；若已有 `v<version>` Release 则跳过，否则创建标签并运行 `goreleaser release --clean`，发布三平台归档与 `checksums.txt`。
 - 应用版本固定来自 `main.go` 的 `version`（当前 `0.0.1`），与是否使用 GoReleaser、是否快照构建无关；Settings → About 显示该值。
@@ -197,7 +217,7 @@
   5. 手动冒烟：启动 UI、连接模拟客户端、Log Viewer、SQL 查询、轮转、关闭。
 - 数据格式变更必须递增 `storage.DataFormatVersion` 并验证旧库迁移；配置结构变更必须递增 `config.ConfigVersion` 并实现规范化迁移。
 
-## 10. 维护清单
+## 11. 维护清单
 
 每个迭代结束前确认：
 
@@ -206,5 +226,6 @@
 - [ ] 新增界面文案已同时加入 `en.json` 与 `zh.json`。
 - [ ] 新增 schema 迁移幂等，并有迁移测试。
 - [ ] 新增丢弃/错误路径有日志与计数。
+- [ ] Variables/PLC 行为变更已同步 `docs/requirements.md` §4.12 与 `docs/architecture.md` §3.4/§5.11。
 - [ ] 新增 UI 后台任务在关闭后丢弃迟到结果。
 - [ ] `go test -p 1 ./...`、`go vet ./...` 通过。

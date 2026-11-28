@@ -37,6 +37,42 @@ func naturalRow(c *myui.Context, fn func()) myui.Element {
 	return myui.Row(c).AlignItems(myui.Center).Children(fn)
 }
 
+// segmented is the app's segmented switch. The mygo default fills the chosen
+// segment with the window background, which is nearly indistinguishable from
+// the track on light themes; here the chosen segment is filled with the accent
+// color and its label in AccentText instead, so the current choice reads
+// clearly in every palette. Behavior (keyboard, radio group, Changed) is the
+// stock SegmentedBase.
+func segmented(c *myui.Context, selected *int, labels ...string) myui.Element {
+	t := c.Theme()
+	parts := myui.SegmentedBase(c, selected, len(labels))
+	track := parts.Track
+	track.AlignItems(myui.Stretch).Padding(t.Space(0.5)).Gap(t.Space(0.5)).
+		Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+	segRadius := max(t.Radius-t.Space(0.5), 0)
+	track.Children(func() {
+		for i, label := range labels {
+			chosen := i == *selected
+			seg := parts.Segment(i).Padding(t.Space(1), t.Space(3)).Radius(segRadius)
+			switch {
+			case chosen:
+				seg.Background(t.Accent)
+			case seg.Hovered():
+				seg.Background(t.SurfaceHover)
+			}
+			seg.Children(func() {
+				txt := myui.Text(c, label).SingleLine()
+				if chosen {
+					txt.TextColor(t.AccentText).Bold()
+				} else {
+					txt.TextColor(t.Text)
+				}
+			})
+		}
+	})
+	return track
+}
+
 // actionButton is an action button with a border and hover contrast color, matching the
 // "New connection" button on the Connections page (the theme's default button style).
 //

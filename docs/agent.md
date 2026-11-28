@@ -10,6 +10,7 @@
 - 纯 Go，`CGO_ENABLED=0`；SQLite 使用 `modernc.org/sqlite`。
 - UI：mygo 原生自绘 + Onevra 侧边栏外壳，无 WebView。
 - 运行时只有一条写库链路：`Receiver → 中央队列 → 唯一 Writer → SQLite`。
+- Variables 页提供独立的 PLC 变量调试链路（S7/OPC UA，`internal/plc`）：永不自动连接、不经中央队列、不写库；连接错误后轮询停止，需显式重连。
 - 数据目录固定为可执行文件旁的 `data/`，不提供配置入口。
 - 只有 UI 文案通过 i18n 提供中文/英文（默认英文）；CLI、日志、错误消息、代码注释与脚本输出统一英文。
 
@@ -24,8 +25,9 @@ internal/protocols/     protocol_a（内置协议）、all（注册）、docs（
 internal/pipeline/      中央队列、批量 Writer、告警
 internal/storage/       SQLite、PRAGMA、轮转、cron、迁移
 internal/rawlog/        原始报文 Hub、格式化、logs_*.log
-internal/ui/            UI 外壳、六个页面、Controller/Backend、SQL 组件
-internal/config/        config.json、连接、常用查询、目录布局
+internal/plc/           Variables 页 PLC 后端（S7/OPC UA、地址解析、轮询、浏览）
+internal/ui/            UI 外壳、七个页面、Controller/Backend、SQL 组件
+internal/config/        config.json、连接、常用查询、PLC 变量、目录布局
 internal/i18n/          语言包注册表与校验
 tests/                  跨包端到端测试
 docs/                   需求/架构/路线图/协议/本指南
@@ -128,6 +130,9 @@ go vet ./...
 12. **状态栏/页面文案使用 `a.t(key)`**。不要直接拼接翻译后的字符串作为配置值；配置只存稳定枚举/原始值。
 13. **非 UI 文本统一英文**。CLI help、日志、错误消息、panic、测试失败消息、代码注释与脚本输出都写英文；不要把这些内容送进 i18n。
 14. **版本号只从 `main.go` 的 `version` 来**。About 页通过 `ui.Options.Version` 读取；不要在任何构建配置里用 linker `-X` 覆盖它，也不要在 UI 配置或 `config.json` 中另存版本。发布标签 `v<version>` 由 GitHub Actions 从该值派生，不是版本来源。
+15. **PLC 连接永不自动建立**。连接只由 Variables 页的连接按钮触发（`ConnectPLC`）；重启后全部处于未连接状态。PLC 连接进入 error 态后轮询器立即取消，恢复靠显式重连——不要给它加自动重连/退避。
+16. **gos7 Multi 读写必须检查 `item.Error`**。`AGReadMulti`/`AGWriteMulti` 对被 PLC 拒绝的单个 item 只写 `item.Error`，返回 err 为 nil；忽略它会把 PLC 拒绝当成静默 FALSE 读或静默写成功。
+17. **UI build 期间不得收缩正在遍历的 slice**。mygo 是 immediate-mode UI：删行/删连接/删 tab 等结构变更必须延迟到帧构建结束后应用（参考 `variables.go` 的 `pendingDel` / `purgeConnScratch` 模式），否则 `for range` 遍历会索引越界崩溃。
 
 ## 4. 代码约定
 
@@ -220,6 +225,14 @@ go vet ./...
 - 行数上限：`config.LogViewer.MaxRows` + `Hub.SetCapacity` + UI `trimRawRows`，三处必须一致。
 - 不要从 Log Viewer 查数据库；它只消费内存 Hub。
 
+### 5.8 修改 Variables 页 / PLC 后端
+
+- 页面状态与交互：`internal/ui/variables.go`（浏览器式 tab 条、连接卡片、变量网格、防抖保存 `touchVars/saveVariables/flushVarsSave`、删除防抖 `requestVarDelete`）；浏览弹窗：`variables_browse.go`（懒加载树、`browseSeq` 会话 token、类型解析回填）。
+- PLC 后端：`internal/plc/manager.go`（连接注册表、轮询器、值快照、`isConnErr`）；`s7.go`/`opcua.go`（协议实现，连接内串行化）；`address.go`（S7 地址解析）；`types.go`（`ParseValue`/`FormatValue`）。
+- 配置与校验：`internal/config/variables.go`（Normalize/Validate/目标唯一性）；保存路径 `app.SaveVariableTabs`（Normalize → Validate → 原子写盘 → `syncPLCManager` 对账）。UI 侧保存前用 `varsSaveBlocked` 预检（先 Normalize 再 Validate），非法名称/重复目标阻止保存并停用自动重试。
+- 新增 PLC 协议支持：实现 `plc.Connection`（并发安全的 Read/Write/Close；浏览能力另实现 `Browse`/`NodeType`，即 `browser` 接口），在 `dial()` 加分支，类型集合加入 `config.VarTypes(protocol)`，UI 数据类型/地址校验随之适配。
+- 验证：`go test ./internal/plc ./internal/config ./internal/ui`；OPC UA 真实链路用 `PLC_E2E=1` + gopcua node_server。
+
 ## 6. 测试要求
 
 | 改动类型 | 最低测试 |
@@ -231,6 +244,7 @@ go vet ./...
 | UI 页面/控件 | `internal/ui`（无窗口 Tester） |
 | i18n | `internal/i18n`（键/占位符校验） |
 | 端到端 | `tests` |
+| PLC 连接/轮询/读写/浏览 | `internal/plc`（e2e 需 `PLC_E2E=1`）+ `internal/config`（variables 校验）+ `internal/ui`（Variables 交互） |
 
 新增并发逻辑时，优先用确定性测试（注入 `Now` / `DialFunc` / `SleepFunc` / `OpenWriterFunc`）而不是长时间 sleep。
 
@@ -247,6 +261,9 @@ go vet ./...
 | SQL 查询慢/超时 | Settings 超时与最大行数；为 `WHERE` 列建索引；避免无 `LIMIT` 的大结果 |
 | UI 卡顿 | 确认没有在 UI 线程做 IO/SQL；检查 Log Viewer 行数上限与 Hub 容量 |
 | 图标不显示 | 重新 `go run ./scripts/winres`；确认 UI 内嵌图标与根目录 `icon.png` 一致（`go run ./scripts/checkicon`） |
+| PLC 连不上 | Variables 页卡片错误行；应用日志 `PLC connection failed`；核对 S7 IP/rack/slot 或 OPC UA endpoint/认证 |
+| PLC 读写出错 | 行状态列红色失败（悬停看错误）+ 应用日志 `PLC read/write failed`；连接级错误会停轮询，需重新点「连接」 |
+| OPC UA 浏览不到/选不了 | 浏览弹窗错误行与类型提示：结构体/UDT 需展开选成员，数组不可绑定；临时会话要求服务器可达 |
 
 数据位置：
 
@@ -269,6 +286,7 @@ go vet ./...
 | 需求/默认值/UI 行为 | `docs/requirements.md` |
 | 包结构/并发/数据流/扩展点 | `docs/architecture.md` |
 | 阶段状态/后续计划 | `docs/roadmap.md` |
+| Variables/PLC 行为 | `docs/requirements.md` §4.12 + `docs/architecture.md` §3.4/§5.11 |
 | 构建/测试/工程约定 | 本文件 + `README.md` |
 | 版本来源/About 页 | `docs/requirements.md` + `docs/architecture.md` + 本文件 |
 | 发布流程/Release 资产 | `README.md` + `docs/architecture.md` + `docs/roadmap.md` + 本文件 |

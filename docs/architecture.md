@@ -12,7 +12,7 @@
 ┌──────────────────────────────────────────────────────────────────────┐
 │                          mygo 原生桌面 UI                            │
 │  Dashboard · Connections · Log Viewer · SQL Explorer · Protocols    │
-│  Settings · 底部状态栏 · 侧边栏（Onevra Shell）                      │
+│  Variables · Settings · 底部状态栏 · 侧边栏（Onevra Shell）          │
 └───────────────▲───────────────────────────────┬──────────────────────┘
                 │ ui.Controller（快照/命令）     │ 后台结果 → window.Update
 ┌───────────────┴───────────────────────────────▼──────────────────────┐
@@ -43,6 +43,7 @@
 2. **一个中央队列**：所有 Receiver 共用 `pipeline.Queue`，队列满即阻塞，不在队列层丢弃。
 3. **协议错误不关连接**：Framer/Parser 的错误在内部消化或只影响单帧；只有 I/O 错误、EOF、空闲超时、用户停止、应用关闭才会断开连接。
 4. **UI 线程不做阻塞工作**：网络、SQL、文件对话框、导出均在后台执行，结果回 UI 线程。
+5. **PLC 变量链路独立**：`internal/plc` 的连接/轮询/读写不经过中央队列、不写 SQLite；连接只由 Variables 页显式触发，永不自动连接。
 
 ## 2. 代码布局
 
@@ -53,10 +54,11 @@
 ├── internal/
 │   ├── app/                        # 组装、Start/Stop、配置写入口、单实例锁
 │   ├── autostart/                  # 开机自启（Windows HKCU Run；其他平台 stub）
-│   ├── config/                     # config.json 结构、校验、目录布局、常用查询
+│   ├── config/                     # config.json 结构、校验、目录布局、常用查询、PLC 变量配置
 │   ├── i18n/                       # 语言包注册表、文案查找、键/占位符校验
 │   ├── logging/                    # slog 按天文件 + 限速器
 │   ├── pipeline/                   # 中央队列、批量 Writer、告警
+│   ├── plc/                        # Variables 页 PLC 后端：S7/OPC UA 连接、地址解析、轮询、读写、浏览
 │   ├── plugin/                     # ProtocolPlugin/Framer 接口、注册表、帧基础设施、文本转义
 │   ├── protocols/
 │   │   ├── all/                    # 空白导入内置协议（编译期注册）
@@ -66,7 +68,7 @@
 │   ├── stats/                      # 原子计数与平滑速率
 │   ├── storage/                    # SQLite 连接、PRAGMA、文件扫描、轮转、cron、迁移
 │   ├── tcp/                        # Manager、Server、Client、通用 Receiver
-│   └── ui/                         # mygo UI：外壳、六个页面、Controller/Backend、SQL 组件
+│   └── ui/                         # mygo UI：外壳、七个页面、Controller/Backend、SQL 组件
 ├── scripts/
 │   ├── winres/                     # icon.png → rsrc_windows_<arch>.syso
 │   └── checkicon/                  # 校验内嵌图标与根目录 icon.png 一致
@@ -124,6 +126,22 @@ SQL Explorer（UI 线程）
 - 每次查询带 SQL 超时（默认 30s），COUNT 与数据查询共享同一 Context。
 - 单页行数上限 5000，并受 Settings `sql_explorer.max_rows` 进一步收窄。
 - 数据库文件名只允许基名（防止路径穿越）；打开前检查文件存在。
+
+### 3.4 PLC 变量链路（Variables 页）
+
+```text
+Variables 页（UI 线程，500ms 轮询 Statuses 快照）
+  → Controller 方法（后台 goroutine）
+  → plc.Manager（map[connID]*liveConn）
+      ├→ Start/Stop      # 显式拨号/断开；永不自动连接；error 态取消全部轮询器
+      ├→ poller          # 每 interval>0 变量 1 个 goroutine，周期读取
+      ├→ ReadVar/WriteVar# 手动读写；写成功记日志并回读
+      └→ Browse/NodeType # 复用已连接会话，否则临时会话（dial + Close）
+  → plc.S7（gos7）/ plc.OPCUA（gopcua，单连接请求串行化）
+```
+
+- 该链路与入库链路完全独立：不经中央队列、不写 SQLite，只服务 Variables 页。
+- OPC UA 浏览为**一次 Browse 请求**下发三个引用类型（引用描述自带名称/节点类，支持续读分页）；类型解析沿超类型链映射到内建类型，结构体/数组给出拒绝原因。
 
 ## 4. 核心抽象
 
@@ -218,6 +236,17 @@ type Controller interface {
     DeleteConnection(string) error
     StartConnection(string) error
     StopConnection(string) error
+    // Variables page (PLC S7 / OPC UA variable read/write)
+    VariableTabs() config.Variables
+    SaveVariableTabs(v config.Variables) error
+    ConnectPLC(id string) error
+    DisconnectPLC(id string) error
+    PLCStatuses() []plc.Status
+    ReadPLCVar(connID, varID string) error
+    WritePLCVar(connID, varID, value string) error
+    PausePLCVar(connID, varID string, paused bool) error
+    BrowseOPCUA(connID, parent string) ([]plc.BrowseNode, error)
+    OPCUANodeType(connID, nodeID string) (typ string, selectable bool, reason string, err error)
     Stop()
 }
 ```
@@ -320,6 +349,7 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `Default()`、`Normalize()`、`NormalizeAll()` 负责默认值、回退与版本升级；`Save` 原子写（`.tmp` + rename）。
 - `Paths` 固定 `<exe>/data`、`app-logs`、`logs`；`Ensure` 创建目录。
 - `connections.go` 负责连接校验、默认值、种子连接、ID 生成；`queries.go` 负责常用查询校验/排序/去重。
+- `variables.go` 定义 Variables 段（tabs/connections/variables）、Normalize 修复（tab/连接/变量默认与重名、类型白名单、周期非负）与严格 Validate；`FindDuplicateTarget/FindDuplicateConnName` 支撑 UI 内联查重（目标 = 协议 + 主机/rack/slot 或 endpoint，主机大小写不敏感）。
 
 ### 5.9 `internal/i18n`
 
@@ -333,12 +363,28 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `backend.go`：`Controller` 实现、只读 SQL 连接 LRU、配置读写、开机自启。
 - `controller.go`：UI 与后台的接口与 DTO。
 - `appearance.go`：主题色调色板推导、明暗模式、字体/字重/行高/密度。
-- 页面文件：`dashboard.go`、`connections.go`、`logviewer.go`、`sqlexplorer.go`、`settings.go`、`protocols.go`；`settings.go` 内含通用 / 采集与存储 / SQL / 外观 / 关于五个分类，关于页展示版本与仓库链接。
+- 页面文件：`dashboard.go`、`connections.go`、`logviewer.go`、`sqlexplorer.go`、`settings.go`、`protocols.go`、`variables.go`（PLC 变量页：浏览器式 tab 条、连接卡片、变量网格、防抖保存与切页 flush）、`variables_browse.go`（OPC UA 浏览弹窗：懒加载树、类型解析回填）；`settings.go` 内含通用 / 采集与存储 / SQL / 外观 / 关于五个分类，关于页展示版本与仓库链接。
 - SQL 子组件：`sqlfields.go`（字段多选）、`sqlstatement.go`（语句构建/解析）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件）、`sqlpicker.go`（排序面板）、`sqlqueries.go`（保存/加载）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
 - 通用控件与格式化：`widgets.go`、`dataview.go`。
-- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染六个页面与 Settings 的 About 版本/仓库链接。
+- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗。
 
 UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`）回到 UI 线程，并在停止后丢弃迟到结果。
+
+### 5.11 `internal/plc`
+
+| 文件 | 职责 |
+|---|---|
+| `manager.go` | 连接注册表（`map[connID]*liveConn`）、Start/Stop/StopAll、SetVars/SetPause、ReadVar/WriteVar、Statuses 快照、Browse/NodeType（复用已连接会话或临时会话）、`isConnErr` 分类 |
+| `s7.go` | gos7 封装：位读 `AGReadMulti`（检查 `item.Error`）、位写 `AGWriteMulti`（start=byte*8+bit）、单区 1/2/4 字节大端读写 |
+| `opcua.go` | gopcua 封装：读（MaxAge 0）/写、单请求多引用类型浏览（续读分页、聚合错误）、NodeType（超类型链解析、结构体/数组拒绝原因） |
+| `address.go` | S7 地址解析（区域 I/Q/M/DB、位/字节/字/双字与类型匹配校验），不依赖 PLC 可独立测试 |
+| `types.go` | 连接状态、`VarValue`/`Status` 快照、`ParseValue`/`FormatValue`（bool/十六进制回绕/数字分隔符） |
+
+行为要点：
+
+- 每个协议连接内部串行化（`sync.Mutex`）；Manager 的 liveConn 状态由 `mu` 保护，值表/轮询器/暂停表只在锁内修改。
+- 连接级错误（网络断开、会话失效、超时等关键字）→ `StateError` 并**取消该连接全部轮询器**；显式重连（Start 重拨）或进行中的读取成功时恢复轮询。数据级错误只写入值表并按消息去重记 Warn 日志。
+- 应用日志事件：`PLC connected` / `PLC connection failed` / `PLC disconnected` / `PLC connect aborted` / `PLC variable written`（含写入值）/ `PLC read failed` / `PLC write failed`。
 
 ## 6. 并发模型与所有权
 
@@ -351,6 +397,8 @@ UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`�
 | Writer | 1 | 批量写库、重试、轮转 | 仅 Writer 触碰写连接 |
 | Rawlog Hub run | 1 | 批量刷新 pending | `Hub.mu` |
 | 后台 UI 任务 | 按需 | SQL、导出、连接操作、保存查询 | 结果回 UI 线程 |
+| PLC poller | 每 interval>0 变量 1 | 周期读取变量并更新值表 | `Manager.mu` 保护 liveConn；连接错误即全部取消 |
+| PLC 后台动作 | 按需 | 连接/断开、手动读写、浏览、类型解析 | 结果经 runUI 回 UI；浏览临时会话用完即关 |
 
 锁与并发要点：
 
@@ -428,6 +476,9 @@ UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`�
 | Rawlog pending 溢出 | 丢弃新原始记录，恢复后限速汇总告警；不影响入库 |
 | 配置非法 | 回退默认并记录告警；启动时统一回写 |
 | 历史库迁移失败 | 记录日志、不写标记，下次启动重试 |
+| PLC 读写失败 | 数据错误只记去重 Warn 与行状态；连接级错误转 error 态并取消轮询器，重连恢复 |
+| PLC 浏览引用类型失败 | 部分失败仍返回可用树；全部失败返回错误（不显示为「空」） |
+| UI 保存被阻止 | 非法名称/重复目标/校验失败时显示原因、不落盘、不自动重试；下次编辑重新触发 |
 
 Dashboard 与状态栏是主要观测面；应用日志是事实来源。
 
@@ -438,7 +489,8 @@ Dashboard 与状态栏是主要观测面；应用日志是事实来源。
   - `internal/protocols/protocol_a/testhelpers_test.go`：构造帧；
   - `internal/app/lock_test.go`：单实例锁；
   - `internal/ui/mygo_verify_test.go`：无窗口 UI 能力验证；
-  - `internal/ui/view_test.go`：六页渲染与交互；
+  - `internal/ui/view_test.go`：七页渲染与交互（含 `variables_test.go` 的 Variables 页交互）；
+  - `internal/plc/`：地址/值解析、Manager 状态与日志、`isConnErr`；`opcua_e2e_test.go` 需 `PLC_E2E=1` + gopcua node_server；
   - `tests/integration_test.go`、`tests/phase23_test.go`：真实 TCP → SQLite 端到端。
 - 测试命令：`go test -p 1 ./...`（GoReleaser 的 before hook 也使用 `-p 1`，规避 Windows 链接器并发启动子进程的偶发冲突）。
 
@@ -466,6 +518,7 @@ GitHub Actions `.github/workflows/release.yml`：push `main` 后读取 `main.go`
 | 新增配置项 | `internal/config/config.go`（结构/默认/规范化/版本迁移）+ `ui` Settings + `Backend.Settings/SaveSettings` |
 | 新增 UI 页面 | `internal/ui/app.go` 页面枚举/导航 + 新 `*View` 文件 + `Controller` 方法（如需） |
 | 新增 SQL 能力 | `internal/ui/sqlexplorer.go` / `sql*.go` + `Backend` 查询方法 |
+| 新增 PLC 协议支持 | `internal/plc` 实现 `Connection`（并发安全 Read/Write/Close；浏览另实现 `Browse/NodeType`）+ `dial()` 分支 + `config.VarTypes(protocol)` 类型集合 |
 | 新增数据库迁移 | 协议 `schema.go` + `storage.DataFormatVersion` 递增（如需改写既有文件） |
 
 ## 14. 已知约束与风险
@@ -476,6 +529,7 @@ GitHub Actions `.github/workflows/release.yml`：push `main` 后读取 `main.go`
 - **背压传导**：队列满会阻塞 Receiver，进而收缩 TCP 接收窗口；设备端需具备缓冲/重发能力。
 - **断电/崩溃边界**：`synchronous=NORMAL` 与内存队列决定最近数据可能丢失；数据库文件不会损坏。
 - **单实例限制**：同一数据目录只允许一个进程；调试多实例需 `-no-lock`（不推荐写同一目录）。
+- **PLC 连接不自动重连**：与 TCP Client 的自动退避不同，PLC 连接进入 error 态后轮询停止，需在 Variables 页显式重连——避免向死连接持续重试。
 
 ## 15. 相关文档
 

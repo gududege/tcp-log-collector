@@ -14,14 +14,15 @@
 - **协议插件**：编译期注册、按连接选择；内置 `Protocol_CSV_ASCII`（长度前缀 + 逗号分隔，逐字节重同步，协议错误不关闭连接）；新增协议只需增加协议包与注册。
 - **可靠写入**：所有连接共用一个中央队列（默认 10000，满即阻塞形成背压）；唯一 Writer 按协议分组、每批 500 条或 500ms 提交；失败最多 3 次后整组丢弃并产生待确认告警。
 - **数据库轮转**：每个库文件是独立完整数据库；按 cron（默认每月 1 号 0:00）或主库 + WAL 大小轮转；启动自动打开最新文件并批量迁移历史库。
-- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Settings；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
+- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
+- **PLC 变量调试**：Variables 页通过 S7（gos7）与 OPC UA（gopcua）连接 PLC，读/写内部变量——地址实时校验、按秒轮询或手动读写、写入回读；OPC UA 支持地址空间浏览与类型识别（UDT 展开选成员）。独立于采集链路：永不自动连接、不经队列、不写库。
 - **SQL 工作台**：字段多选、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；始终使用只读连接。
 - **原始报文旁路**：每次 socket Read 与连接事件进入内存 Hub，可在 Log Viewer 查看；可选写入与库文件同规则轮转的 `logs_*.log`。
 
 ## 环境要求
 
 - Go **1.27.3**（以 `go.mod` 为准）。
-- **纯 Go、不使用 CGO**：SQLite 使用 `modernc.org/sqlite`，UI 使用 `github.com/egoist/mygo v0.9.0`（Direct3D 11 原生绘制，无需 WebView2），组件与主题使用 `github.com/oneo-me/onevra/source v2026.9`。
+- **纯 Go、不使用 CGO**：SQLite 使用 `modernc.org/sqlite`，UI 使用 `github.com/egoist/mygo v0.9.0`（Direct3D 11 原生绘制，无需 WebView2），组件与主题使用 `github.com/oneo-me/onevra/source v2026.9`；PLC 变量调试使用 `github.com/robinson/gos7` 与 `github.com/gopcua/opcua v0.9.1`。
 - 发布构建额外需要 GoReleaser v2 与 UPX；本机开发不需要，GitHub Actions 会自动安装。
 
 ## 构建与运行
@@ -84,7 +85,7 @@ goreleaser build --snapshot --clean
 
 | 路径 | 说明 |
 |---|---|
-| `<程序目录>\data\config.json` | 唯一配置文件：设置 + 连接 + 常用查询 |
+| `<程序目录>\data\config.json` | 唯一配置文件：设置 + 连接 + 常用查询 + PLC 变量 |
 | `<程序目录>\data\app-logs\app_YYYYMMDD.log` | 应用日志，按天轮转，默认保留 14 天 |
 | `<程序目录>\data\logs\logs_YYYYMMDD_HHMMSS.db` | SQLite 库文件 |
 | `<程序目录>\data\logs\logs_YYYYMMDD_HHMMSS.log` | Log Viewer「Write to log」原始报文日志 |
@@ -95,7 +96,7 @@ goreleaser build --snapshot --clean
 
 ## 配置
 
-`data\config.json` 同时保存设置、外观/显示偏好、连接列表与常用查询，任何界面修改都会原子写回。主要默认值：
+`data\config.json` 同时保存设置、外观/显示偏好、连接列表、常用查询与 PLC 变量配置，任何界面修改都会原子写回。主要默认值：
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
@@ -109,7 +110,7 @@ goreleaser build --snapshot --clean
 | `log_viewer.max_rows` | 500 | Log Viewer 列表与内存保留行数（50–5000） |
 | `language` | `en` | 界面语言（内置 `en` / `zh`；已保存的值优先） |
 
-界面语言默认英文；已有 `config.json` 中显式保存的 `language` 会保留，可在 Settings 中切换。连接配置位于 `connections.items[]`，`source` 格式为 `connection_name@remote_ip:remote_port`。完整字段、约束与配置说明见 [需求说明](docs/requirements.md#48-配置与数据目录)。
+界面语言默认英文；已有 `config.json` 中显式保存的 `language` 会保留，可在 Settings 中切换。连接配置位于 `connections.items[]`，`source` 格式为 `connection_name@remote_ip:remote_port`；PLC 变量配置位于 `variables` 段（tabs → connections → variables，含 S7/OPC UA 连接参数与密码），详见 [需求说明 §4.12](docs/requirements.md#412-variablesplc-变量调试)。完整字段、约束与配置说明见 [需求说明](docs/requirements.md#48-配置与数据目录)。
 
 ## 测试
 
@@ -150,10 +151,11 @@ internal/tcp/           Server/Client/Manager/Receiver
 internal/plugin/        协议接口、注册表、帧基础设施
 internal/protocols/     Protocol_CSV_ASCII、协议注册与文档
 internal/pipeline/      中央队列、批量 Writer、告警
+internal/plc/           Variables 页 PLC 后端（S7/OPC UA 连接、轮询、读写、浏览）
 internal/storage/       SQLite、PRAGMA、轮转、cron、迁移
 internal/rawlog/        原始报文 Hub 与 logs_*.log
-internal/ui/            mygo UI：六个页面、Controller/Backend、SQL 组件
-internal/config/        config.json、连接、常用查询、目录布局
+internal/ui/            mygo UI：七个页面、Controller/Backend、SQL 组件
+internal/config/        config.json、连接、常用查询、PLC 变量、目录布局
 internal/i18n/          语言包与校验
 tests/                  跨包端到端测试
 docs/                   详细文档（见上表）

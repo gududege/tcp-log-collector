@@ -10,6 +10,8 @@ import (
 
 	myui "github.com/egoist/mygo/ui"
 
+	"tcp-log-collector/internal/config"
+	"tcp-log-collector/internal/plc"
 	"tcp-log-collector/internal/rawlog"
 )
 
@@ -41,11 +43,27 @@ type fakeController struct {
 
 	protocols []string
 	nextID    string
-	savedConn *Connection
-	saveErr   error
-	startedID string
-	stoppedID string
-	deletedID string
+
+	// savedVars records the last variables section passed to SaveVariableTabs;
+	// connectedPLC records the last ConnectPLC target.
+	savedVars    *config.Variables
+	connectedPLC string
+	// plcStatuses is what PLCStatuses reports; pausedPLC records the last
+	// PausePLCVar toggles (by variable ID); writtenPLC the last writes.
+	plcStatuses []plc.Status
+	pausedPLC   map[string]bool
+	writtenPLC  map[string]string
+	// browseNodes is the fake OPC UA address space (parent node ID → children);
+	// nodeTypes maps a fake node ID to its resolved UI data type; nodeRejects
+	// maps one to a rejection reason (plc.BrowseRejectStruct/Array).
+	browseNodes map[string][]plc.BrowseNode
+	nodeTypes   map[string]string
+	nodeRejects map[string]string
+	savedConn   *Connection
+	saveErr     error
+	startedID   string
+	stoppedID   string
+	deletedID   string
 
 	language           string
 	autostartSupported bool
@@ -347,6 +365,79 @@ func (f *fakeController) Stop() {
 	f.mu.Unlock()
 }
 
+// PLC stubs of the Variables page: UI tests do not exercise PLC IO.
+func (f *fakeController) VariableTabs() config.Variables {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.savedVars != nil {
+		return f.savedVars.Clone()
+	}
+	return config.Variables{}
+}
+
+func (f *fakeController) SaveVariableTabs(v config.Variables) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.savedVars = &v
+	return nil
+}
+
+func (f *fakeController) ConnectPLC(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connectedPLC = id
+	return nil
+}
+
+func (f *fakeController) DisconnectPLC(id string) error { return nil }
+
+func (f *fakeController) PLCStatuses() []plc.Status {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.plcStatuses
+}
+
+func (f *fakeController) ReadPLCVar(connID, varID string) error { return nil }
+
+func (f *fakeController) WritePLCVar(connID, varID, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writtenPLC == nil {
+		f.writtenPLC = map[string]string{}
+	}
+	f.writtenPLC[varID] = value
+	return nil
+}
+
+func (f *fakeController) PausePLCVar(connID, varID string, paused bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pausedPLC == nil {
+		f.pausedPLC = map[string]bool{}
+	}
+	f.pausedPLC[varID] = paused
+	return nil
+}
+
+func (f *fakeController) BrowseOPCUA(connID, parent string) ([]plc.BrowseNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.browseNodes[parent], nil
+}
+
+func (f *fakeController) OPCUANodeType(connID, nodeID string) (string, bool, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if reason, ok := f.nodeRejects[nodeID]; ok {
+		return "", false, reason, nil
+	}
+	typ, ok := f.nodeTypes[nodeID]
+	if !ok {
+		return "", false, "", nil
+	}
+	return typ, true, "", nil
+}
+
 // testScheduler queues background results for the test to run on the main goroutine.
 type testScheduler struct {
 	mu    sync.Mutex
@@ -395,7 +486,9 @@ func pump(t *testing.T, tt *myui.Tester, sched *testScheduler, desc string, cond
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		sched.Drain()
+		if sched != nil {
+			sched.Drain()
+		}
 		tt.Frame()
 		if cond() {
 			return

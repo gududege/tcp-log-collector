@@ -29,7 +29,8 @@
 - 协议插件的编译期注册、按连接选择、独立 Framer / Parser / Schema / Writer。
 - 中央内存队列、按协议分组的批量事务写入、失败重试与丢弃告警。
 - SQLite 单文件数据库、WAL、按 cron 与文件大小轮转、历史库自动迁移。
-- 桌面 UI：Dashboard、Connections、Log Viewer、SQL Explorer、Protocols、Settings。
+- 桌面 UI：Dashboard、Connections、Log Viewer、SQL Explorer、Protocols、Settings、Variables。
+- PLC 变量调试（Variables 页）：S7 与 OPC UA 连接的变量读取/写入、OPC UA 地址空间浏览；独立于采集链路（见 §4.12）。
 - 原始 TCP 报文旁路展示与可选的 `logs_*.log` 原始报文日志。
 - 配置、连接、常用查询合并为单一 `config.json`，原子写回。
 - 界面多语言、主题色、明暗外观、字体与显示偏好。
@@ -37,7 +38,7 @@
 
 ### 2.2 非目标（当前版本）
 
-- 不主动向设备发送业务数据；TCP 只接收。
+- 采集链路不主动向设备发送业务数据；TCP 只接收。Variables 页对 PLC 变量的读写是用户显式触发的独立调试功能（§4.12），不改变采集侧「只接收」的边界。
 - 不使用 TLS；不考虑 IPv6 的特殊处理（沿用标准库默认行为）。
 - 不支持动态加载协议（不做 WASM）；协议在编译期注册。
 - 不提供 SQL 写入口；SQL Explorer 始终只读。
@@ -56,6 +57,8 @@
 | 数据库 | SQLite（`modernc.org/sqlite v1.61.1`，纯 Go） |
 | 数据库访问 | `database/sql` |
 | TCP | Go 标准库 `net` |
+| PLC S7 | `github.com/robinson/gos7`（ISO-on-TCP；位读 `AGReadMulti`、位写 `AGWriteMulti`、单区读写） |
+| PLC OPC UA | `github.com/gopcua/opcua v0.9.1`（SecurityPolicy=None；匿名/用户名认证） |
 | 配置 | JSON（单一 `config.json`） |
 | 应用日志 | 标准库 `log/slog`，按天写入文件 |
 | Cron | 自实现标准 5 段解析（`internal/storage/cron.go`） |
@@ -307,6 +310,7 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 | **Log Viewer** | 原始 TCP 报文 + 连接事件打印器，不做协议解析、不查库；每次 socket Read 一条 DAT（含半包/粘包/垃圾字节），连接建立/断开各一条 MSG；批量缓冲（满 10 条或最久 1s）后进入内存环形缓冲；列表/表格两种视图（表格可调列宽与列顺序）；来源模糊过滤、暂停/恢复、Clear、Write to log、多选右键复制；上方列表 + 下方换行详情；行数上限 50–5000（默认 500，保存立即生效）；统计自 Clear 起累计 |
 | **SQL Explorer** | dbx 风格只读工作台；文件/表/字段/WHERE/ORDER BY 查询条与单行 SQL 编辑器双向同步；WHERE/ORDER BY 快捷弹窗；字段与关键字补全（Tab 接受，Ctrl+Enter 执行）；默认 `ORDER BY id DESC`、LIMIT 100（1–5000）；COUNT + LIMIT/OFFSET 分页；保存/加载常用查询；导出 CSV/XLSX/JSON/Markdown；自动刷新（关闭/2s/5s/10s/30s/60s/300s/自定义，最小化暂停）；结果原生表格可调列宽/列顺序 |
 | **Protocols** | 按已注册协议分 tab，只读渲染内嵌协议说明 Markdown；文档语言随界面语言切换 |
+| **Variables** | PLC 变量调试：浏览器式 tab 条（双击重命名、× 关闭带确认、+ 新建；空配置不自动建 tab）；连接卡片（S7/OPC UA 参数表单、已连接锁定、名称/目标内联查重、连接/断开/删除）；变量网格（名称/地址/类型/周期/当前值/写值/读/写/删除，S7 地址实时校验，OPC UA 浏览弹窗）；详见 §4.12 |
 | **Settings** | 五个分类：通用（语言即时生效、开机自启、数据保留说明）；采集与存储（队列/批量/WAL、轮转 cron 与大小阈值、日志级别与保留天数、Log Viewer 行数）；SQL（超时与最大行数）；外观（主题色、明暗模式、字体族/字号/粗细/行高、密度、斑马纹、表格视图、等宽数字、状态栏模式，均即时生效）；关于（只读展示应用版本与仓库链接） |
 
 生效时机：轮转参数、Log Viewer 行数、外观与语言保存后立即生效；队列/批量/SQL 参数在下一次查询或重启后生效；日志级别与保留天数需重启进程。
@@ -368,6 +372,7 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - 非法/零值配置回退默认值并记录告警；启动时统一回写一次修正结果。
 - `saved_queries` 名称去首尾空白、≤100 字符、大小写不敏感唯一；SQL 不能为空；重复保存返回错误且不覆盖。
 - 配置加载后先校验再落盘，非法配置（含首次种子）不持久化，避免每次启动重复失败。
+- `variables` 段保存 Variables 页的 PLC 变量配置（`tabs → connections → variables`，含 OPC UA 认证信息，密码为明文存储的既定决策）；结构、校验与唯一性规则见 §4.12。启动只加载定义、不自动连接。
 
 配置示例见 [README](../README.md#配置) 与代码 `internal/config/config.go`。
 
@@ -386,6 +391,7 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - 使用标准库 `slog`，按本地日期写入 `data/app-logs/app_YYYYMMDD.log`，只按天轮转、不按大小。
 - 保留天数可配置（默认 14），启动时清理过期文件。
 - 解包重同步、解析失败、写库失败、轮转事件、配置修正等必须写入应用日志。
+- PLC 链路事件必须写入应用日志：连接成功/失败/断开、变量写入（含写入值）、读/写失败（按错误消息去重限流）。
 - 错误日志限速：协议错误默认每秒最多 10 条，超过部分合并为汇总（计数不受限速影响）。
 
 ### 4.10 原始报文日志（Write to log）
@@ -401,6 +407,61 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 
 - 单实例锁：`data/.lock` 以 `O_CREATE|O_EXCL` 创建并写入 PID 与加锁时间；已存在时探测持有进程是否存活（Windows 使用 `OpenProcess` + 进程创建时间排除 PID 复用），过期锁自动清理。
 - 开机自启：Windows 写当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`；其他平台返回不支持。设置页切换即时生效。
+
+### 4.12 Variables（PLC 变量调试）
+
+独立于采集链路的调试页面：通过 S7 或 OPC UA 连接 PLC，读取/写入内部变量。不经中央队列、不写 SQLite；连接永不自动建立，只有显式点击「连接」才拨号，重启后全部处于未连接状态。
+
+#### 4.12.1 数据模型与持久化
+
+- 配置位于 `config.json → variables`（`version: 1`）：`tabs[] → connections[] → variables[]`。
+- 连接字段：`id`、`name`（跨所有 tab 唯一，忽略大小写）、`protocol`（`s7`/`opcua`）、`s7{ip,plc_type,rack,slot}`、`opcua{endpoint,security_policy,security_mode,auth,username,password}`、`variables[]`。
+- 变量字段：`id`、`name`（连接内唯一）、`address`、`type`、`interval_ms`。
+- OPC UA 用户名/密码**明文**存储于 config.json（本地工具的既定决策）；`security_policy`/`security_mode` 仅支持 `None`，字段保留以便后续扩展。
+- 保存路径：UI 编辑 → 800ms 防抖（结构性变更立即保存）→ `SaveVariableTabs`（Normalize → 严格 Validate → 原子写盘 → 同步 PLC Manager：被删除的连接停止、存活连接刷新变量与轮询器）。切换页面/退出应用时同步 flush，避免防抖窗口内的编辑丢失。
+- 屏幕上仍有非法名称（空/重名）或文档校验失败（如目标重复）时**阻止保存**并显示原因，不做自动重试；下次编辑重新触发。
+- 空配置不自动创建默认 tab：首个 tab 由用户点击「+ 新建 Tab」创建；加载 Normalize 会修复手工编辑造成的空/重名（tab 名、连接名、变量名、类型白名单、负周期）。
+
+#### 4.12.2 数据类型与取值
+
+| 协议 | 数据类型 |
+|---|---|
+| S7 | bool、byte、usint、word、uint、int、dword、udint、dint、real |
+| OPC UA | bool、sbyte、byte、int16、uint16、int32、uint32、int64、uint64、real、double、string |
+
+- bool 显示为 TRUE/FALSE；写入接受 TRUE/FALSE/YES/NO/1/0（大小写不敏感）。
+- 整数默认十进制；`16#` 前缀为十六进制（超出有符号范围时按位宽回绕，如 16#FFFF 对 int 即 -1）；`_` 可作数字分隔符；无符号类型不接受负号。
+- Real/Double 为十进制小数。
+- 读取值按配置类型格式化；服务器放宽的类型（如 Int32 交付 Int）在目标范围内收敛，超出范围报错并计入行状态。
+
+#### 4.12.3 连接与地址
+
+- **S7**：IP + PLC 类型预设（200 Smart→rack 0/slot 1、300→0/2、1200/1500→0/0、custom 手输）+ rack/slot。
+- **OPC UA**：endpoint 由协议前缀下拉（`opc.tcp://`、`http://`、`https://`）+ `IP:port`（允许主机名）组成；认证为匿名或用户名/密码。
+- 唯一性：协议 + 目标（S7 IP/rack/slot 或 endpoint，主机大小写不敏感）跨所有 tab 全局唯一；创建与编辑均有内联查重，重复目标阻止保存。
+- 已连接（connected）时参数只读（连接名除外）；connecting/error 保持可编辑，下次连接按新参数重拨。
+- S7 地址（实时校验）：`I/Q/M<byte>.<bit>` 与 `DB<n>.DBX<byte>.<bit>`（bool，位号 0..7）；`IB/QB/MB/DBn.DBB`（1 字节）；`IW/QW/MW/DBn.DBW`（2 字节）；`ID/QD/MD/DBn.DBD`（4 字节，real 同宽）。地址宽度必须与类型匹配；DB 号 1..65535。
+- S7 读写编解码：大端；位读走 `AGReadMulti`（字节偏移与位号分开编码），位写走 `AGWriteMulti`（start = byte*8 + bit）；其余按 1/2/4 字节单区读写。gos7 的 Multi 请求对被 PLC 拒绝的单个 item 只写 `item.Error`（返回 err 为 nil），实现必须检查，否则拒绝会被当成静默 FALSE/静默成功。
+
+#### 4.12.4 读取与写入
+
+- 每变量「周期（秒）」支持小数（如 0.5），范围 0–86400；0 = 仅手动读。>0 且已连接时由独立 poller goroutine 周期读取，读取按钮变为 暂停/恢复 切换。
+- 手动读取与写入均在后台执行；写入先本地解析（非法草稿禁用写入按钮），成功后记应用日志（含写入值）并回读；行尾状态列显示最近一次读/写结果（失败悬停显示错误），值列保留最近一次成功读取的值。
+- 连接级错误（网络断开、会话/安全通道失效、超时等，按关键字分类）使连接进入 error 态并**取消该连接全部轮询器**（避免按周期持续敲死连接）；恢复路径为显式重连，或进行中的读取成功时自动重启轮询。数据级错误（地址非法、类型不符）不影响连接状态，仅记录行错误。
+- 应用日志事件：`PLC connected` / `PLC connection failed` / `PLC disconnected` / `PLC connect aborted` / `PLC variable written`（含地址、类型、写入值）/ `PLC read failed` / `PLC write failed`（按错误消息去重，不刷屏）。
+
+#### 4.12.5 OPC UA 地址空间浏览
+
+- 变量行的「浏览」打开模态：懒加载地址空间树（根为 Objects，i=85），展开时浏览一层；双击/单击行可展开并选中。
+- 浏览实现：一次 Browse 请求同时下发 `HasComponent`/`Organizes`/`HasProperty` 三个引用类型，引用描述自带显示名与节点类（无逐节点属性读取）；按 NodeID 去重；支持续读分页；部分引用类型失败仍返回可用树，全部失败返回错误。
+- 选中变量节点时解析 DataType/ValueRank：自定义类型沿超类型链（逆向 `HasSubtype`，最多 10 层）解析到内建类型（枚举 → Int32）；标量基础类型可「选择」回填地址与类型；结构体/UDT 实例提示「展开后选择成员变量」并可展开成员；数组提示「暂不支持」。ValueRank 检查先于取值回退，不会为拒绝数组而拉取整组值。
+- 会话复用：该连接已按相同参数连接时复用会话；否则临时拨号、浏览后关闭。节点值读取使用 MaxAge 0（始终取实时值）。
+
+#### 4.12.6 后端结构（internal/plc）
+
+- `manager.go`：连接注册表（`map[connID]*liveConn`）、Start/Stop/StopAll、SetVars（增删改轮询器）、SetPause、ReadVar/WriteVar、Statuses/StatusOf 快照、Browse/NodeType（复用或临时会话）。
+- `s7.go` / `opcua.go`：协议实现（单连接请求串行化）；`address.go`：S7 地址解析（不依赖 PLC，可独立测试）；`types.go`：状态/值快照、`ParseValue`/`FormatValue`。
+- 并发：每 interval>0 变量一个 poller goroutine；连接操作、手动读写、浏览、类型解析全部在后台 goroutine，结果经 `window.Update` 回 UI 线程；应用关闭时 `StopAll` 回收。
 
 ## 5. 非功能需求
 
@@ -459,6 +520,8 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 | 界面中英文（默认 English）、主题色、明暗、字体/字号/字重/行高、密度等 | 已实现 | 热切换 |
 | 开机自启（Windows） | 已实现 | 其他平台不支持 |
 | 原始报文 `logs_*.log` | 已实现 | 与库文件共用轮转 |
+| Variables 页：S7/OPC UA 变量读写、类型/地址校验、OPC UA 浏览 | 已实现 | `internal/plc` + `internal/ui/variables*.go`，见 §4.12 |
+| PLC 连接注册表与按变量轮询、连接错误停轮询 | 已实现 | `plc.Manager` |
 | 数据保留（按文件删除） | 规划中 | Settings 仅有说明占位 |
 | 跨文件查询（ATTACH） | 规划中 | 当前一次查询一个文件 |
 | 并发压测与参数调优 | 规划中 | Phase 5 |
@@ -474,7 +537,8 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - **TCP**：完整帧入队、`source`/`receive_time` 格式、解析失败不入队、协议错误后连接存活、逐字节写入、Stop 关闭连接、Client 退避序列、空闲超时、多 Server、运行中拒绝改配置、远程客户端快照。
 - **Config**：单文件默认值/回退/往返、固定目录、连接与查询唯一性校验、种子连接、ID 生成。
 - **Rawlog**：批量刷新、时间格式、DAT/MSG 格式、环形裁剪、ASCII/HEX、日志文件命名与轮转。
-- **UI**：无窗口 Tester 渲染六个页面、告警确认、HEX 折叠、来源过滤、暂停冻结滚动、Write to log、SQL 结果、设置保存、About 版本与仓库链接、连接操作、中英文热切换、导航、Stop 幂等。
+- **PLC**：S7 地址解析矩阵（区域/宽度/位号/DB 号与类型匹配）、值解析与格式化往返（bool/十六进制回绕/数字分隔符）、连接状态翻转与恢复（错误停轮询、重连恢复）、生命周期与读写失败日志、`isConnErr` 分类；OPC UA 浏览与类型解析 e2e（需 `PLC_E2E=1` 并启动 gopcua node_server 演示）。
+- **UI**：无窗口 Tester 渲染七个页面、告警确认、HEX 折叠、来源过滤、暂停冻结滚动、Write to log、SQL 结果、设置保存、About 版本与仓库链接、连接操作、中英文热切换、导航、Stop 幂等；Variables 页交互（tab 增删改名、连接创建/查重/改名/删除、变量增删改、删除防抖、保存阻塞与切页 flush、浏览弹窗选择回填）。
 - **I18n**：语言包键集合与格式占位符校验。
 
 ### 7.2 集成测试
@@ -509,6 +573,10 @@ go vet ./...
 | UI 技术 | mygo 原生自绘 + Onevra 外壳，不使用 WebView |
 | 数据目录 | 固定 `<程序目录>/data`，不提供配置入口 |
 | 可靠性边界 | 接受断电/崩溃/背压导致的数据边界；所有丢弃必须可观测 |
+| PLC 变量页 | 独立于采集链路：独立 `plc.Manager`，永不自动连接，不经中央队列、不写 SQLite |
+| PLC 密码存储 | OPC UA 用户名/密码明文存于 `config.json`（本地工具，接受该边界） |
+| PLC 连接错误 | 进入 error 态即取消该连接全部轮询器（不持续敲死连接）；显式重连恢复 |
+| gos7 Multi 读写 | 位读 `AGReadMulti`（字节偏移+位号分编）、位写 `AGWriteMulti`（start=byte*8+bit）；单项错误只在 `item.Error`，必须检查 |
 
 ## 9. 相关文档
 

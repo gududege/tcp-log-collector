@@ -147,6 +147,8 @@ type App struct {
 	Connections Connections `json:"connections"`
 	// SavedQueries holds the common queries saved in SQL Explorer (names are unique, case-insensitively).
 	SavedQueries []SavedQuery `json:"saved_queries"`
+	// Variables is the Variables page config (PLC tabs / connections / variables).
+	Variables Variables `json:"variables"`
 }
 
 // Default returns the default config.
@@ -191,6 +193,10 @@ func Default() App {
 			Items:   []Connection{},
 		},
 		SavedQueries: []SavedQuery{},
+		Variables: Variables{
+			Version: VariablesVersion,
+			Tabs:    []VarTab{},
+		},
 	}
 }
 
@@ -200,6 +206,7 @@ func (a App) Clone() App {
 	c := a
 	c.Connections.Items = append([]Connection(nil), a.Connections.Items...)
 	c.SavedQueries = append([]SavedQuery(nil), a.SavedQueries...)
+	c.Variables = a.Variables.Clone()
 	return c
 }
 
@@ -322,6 +329,12 @@ func Save(path string, cfg App) error {
 	}
 	if cfg.SavedQueries == nil {
 		cfg.SavedQueries = []SavedQuery{}
+	}
+	if cfg.Variables.Version == 0 {
+		cfg.Variables.Version = VariablesVersion
+	}
+	if cfg.Variables.Tabs == nil {
+		cfg.Variables.Tabs = []VarTab{}
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -495,6 +508,11 @@ func (a *App) NormalizeAll() ([]string, bool) {
 		warnings = append(warnings, warns...)
 	}
 	a.SavedQueries = queries
+
+	if warns := a.Variables.Normalize(); len(warns) > 0 {
+		warnings = append(warnings, warns...)
+		dirty = true
+	}
 
 	return warnings, dirty
 }

@@ -38,7 +38,7 @@ func New(opts Options) (*slog.Logger, io.Closer, error) {
 		Cleanup(opts.Dir, opts.KeepDays, time.Now())
 	}
 
-	w := &dailyWriter{dir: opts.Dir}
+	w := &dailyWriter{dir: opts.Dir, keepDays: opts.KeepDays}
 	var out io.Writer = w
 	if opts.Console {
 		out = io.MultiWriter(os.Stdout, w)
@@ -65,11 +65,12 @@ func ParseLevel(s string) (slog.Level, error) {
 
 // dailyWriter splits log files by local date.
 type dailyWriter struct {
-	mu     sync.Mutex
-	dir    string
-	day    string
-	file   *os.File
-	closed bool
+	mu       sync.Mutex
+	dir      string
+	keepDays int
+	day      string
+	file     *os.File
+	closed   bool
 }
 
 func (w *dailyWriter) Write(p []byte) (int, error) {
@@ -86,6 +87,12 @@ func (w *dailyWriter) Write(p []byte) (int, error) {
 	}
 
 	if w.file == nil || day != w.day {
+		// New only prunes once at startup; a long-running instance would keep
+		// every daily file forever, so each day rollover prunes again (a
+		// first open has w.day == "" and New already covered it).
+		if w.day != "" && w.keepDays > 0 {
+			Cleanup(w.dir, w.keepDays, time.Now())
+		}
 		if w.file != nil {
 			_ = w.file.Close()
 			w.file = nil

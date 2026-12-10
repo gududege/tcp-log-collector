@@ -78,7 +78,7 @@ goreleaser build --snapshot --clean
 goreleaser release --snapshot --clean
 ```
 
-应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.1`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
+应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.3`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
 
 CI 发布由 `.github/workflows/release.yml` 完成：推送到 `main` 后读取 `main.go` 的 `version`；若 GitHub Releases 已有 `v<version>` 则跳过，否则创建标签并运行 `goreleaser release --clean`，上传三平台归档与 `checksums.txt`。工作流使用最新主版本的官方 Action（Node 24 运行时），并安装最新 Node.js。
 
@@ -133,6 +133,7 @@ go vet ./...
 15. **PLC 连接永不自动建立**。连接只由 Variables 页的连接按钮触发（`ConnectPLC`）；重启后全部处于未连接状态。PLC 连接进入 error 态后轮询器立即取消，恢复靠显式重连——不要给它加自动重连/退避。
 16. **gos7 Multi 读写必须检查 `item.Error`**。`AGReadMulti`/`AGWriteMulti` 对被 PLC 拒绝的单个 item 只写 `item.Error`，返回 err 为 nil；忽略它会把 PLC 拒绝当成静默 FALSE 读或静默写成功。
 17. **UI build 期间不得收缩正在遍历的 slice**。mygo 是 immediate-mode UI：删行/删连接/删 tab 等结构变更必须延迟到帧构建结束后应用（参考 `variables.go` 的 `pendingDel` / `purgeConnScratch` 模式），否则 `for range` 遍历会索引越界崩溃。
+18. **UI 动效只用 paint-time 机制**。时长与预设集中在 `internal/ui/motion.go`；只使用 `ElementTransition`、`ContentTransition`、`ListState.FollowAnimation`、`Draw`+`Painter.AnimationFrame`，不要用 `Loop`/`OnFrame`/常驻 ticker 逐帧重建 view；单个动画 ≤400ms 且必然停止；手写绘制必须检查 `c.Preferences().ReduceMotion`。页面切换保持纯淡入淡出，不做位移动画（Enter 位姿会让点击目标在最初几帧偏离布局）。
 
 ## 4. 代码约定
 
@@ -212,7 +213,7 @@ go vet ./...
 - 补全：`sqlcomplete.go`（阶段状态机、候选、Tab/Enter 行为）。
 - 高级条件：`sqlfilter.go`（规则 ↔ WHERE 序列化，`IN`/`BETWEEN`/`IS NULL`）。
 - 排序：`sqlpicker.go`（规则 ↔ ORDER BY）。
-- 字段多选：`sqlfields.go`（主键优先、字母序、`SELECT *` 规则）。
+- 字段多选：`sqlfields.go`（主键优先、字母序、`SELECT *` 规则；下拉拖动排序经 `fieldOrder` 同时驱动 SELECT 列顺序，编辑器语句里的列顺序经 `parseSQLSelectState` 反填）。
 - 保存查询：`sqlqueries.go` + `config/queries.go`。
 - 导出：`sqlexport.go`（CSV BOM/CRLF、XLSX 最小 OOXML、JSON 唯一 key、Markdown 转义）。
 - 分页与只读：`backend.go` 的 `RunSQLPage`；不要绕过只读连接或 `query_only`。

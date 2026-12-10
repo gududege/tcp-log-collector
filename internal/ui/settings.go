@@ -179,18 +179,24 @@ func (a *App) settingsView(c *myui.Context) {
 		)
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
 			myui.Column(c).Gap(t.Space(2)).Children(func() {
-				switch s.tab {
-				case 0:
-					a.settingsGeneralView(c)
-				case 1:
-					a.settingsCollectionView(c)
-				case 2:
-					a.settingsSQLView(c)
-				case 3:
-					a.settingsAppearanceView(c)
-				default:
-					a.settingsAboutView(c)
-				}
+				// Keyed by tab: switching crossfades the panel. Messages stay outside
+				// it, so a save result does not fade with the tab.
+				body := myui.Column(c).Key(s.tab).FillWidth().Gap(t.Space(2)).
+					Transition(motionFade)
+				body.Children(func() {
+					switch s.tab {
+					case 0:
+						a.settingsGeneralView(c)
+					case 1:
+						a.settingsCollectionView(c)
+					case 2:
+						a.settingsSQLView(c)
+					case 3:
+						a.settingsAppearanceView(c)
+					default:
+						a.settingsAboutView(c)
+					}
+				})
 				a.settingsMessages(c)
 			})
 		})
@@ -361,7 +367,7 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 						}
 						swatch := myui.Button(c, "").Label(a.t(tc.Name)).
 							Size(24, 24).Padding(0).Radius(12).
-							Background(myui.Hex(hex))
+							Background(myui.Hex(hex)).Transition(motionColor)
 						if s.themeColorIdx == i {
 							swatch.BorderWidth(2, 2, 2, 2).BorderColor(t.Text)
 						} else if swatch.Hovered() {

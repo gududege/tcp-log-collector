@@ -269,21 +269,27 @@ func parseSQLSelectColumns(body string) ([]string, bool) {
 	return out, true
 }
 
-// parseSQLSelectState converts the SELECT clause into field multi-select state.
-// all=true means `*`; otherwise fields is the explicit column set.
-func parseSQLSelectState(body string) (all bool, fields map[string]bool, ok bool) {
+// parseSQLSelectState converts the SELECT clause into field multi-select state:
+// all=true means `*`; otherwise fields is the explicit column set and order lists
+// the columns as written, without repeats (the picker keeps that order).
+func parseSQLSelectState(body string) (all bool, fields map[string]bool, order []string, ok bool) {
 	names, ok := parseSQLSelectColumns(body)
 	if !ok {
-		return false, nil, false
+		return false, nil, nil, false
 	}
 	if strings.TrimSpace(body) == "*" {
-		return true, nil, true
+		return true, nil, nil, true
 	}
 	fields = make(map[string]bool, len(names))
+	order = make([]string, 0, len(names))
 	for _, name := range names {
+		if fields[name] {
+			continue
+		}
 		fields[name] = true
+		order = append(order, name)
 	}
-	return false, fields, true
+	return false, fields, order, true
 }
 
 // sqlClauseTable takes the table name from the FROM clause and reports whether the clause has only one table.

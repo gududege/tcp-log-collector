@@ -155,6 +155,7 @@ func (a *App) sqlFilterPopover(c *myui.Context, anchor myui.Element) {
 			})
 		})
 	})
+	panel.AttachedOrigin().Transition(motionPop)
 	if panel.Dismissed() {
 		f.err = ""
 	}

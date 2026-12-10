@@ -131,7 +131,7 @@ func (a *App) Attach(w *mygo.Window) {
 	a.updateFn = w.Update
 }
 
-// AttachShell binds the Onevra sidebar window shell (updates its built-in labels on language hot-swap).
+// AttachShell binds the Onevra sidebar window shell.
 func (a *App) AttachShell(s *sidebar.Shell) {
 	a.shell = s
 	if s != nil {
@@ -140,17 +140,32 @@ func (a *App) AttachShell(s *sidebar.Shell) {
 	}
 }
 
-// ShellLabels returns the window's built-in control labels for the current language.
-// All languages read from the message table; missing entries fall back to the English baseline via i18n, with no per-language branching.
-func (a *App) ShellLabels() sidebar.Labels {
-	return sidebar.Labels{
-		LeftToggle: a.t(Label_Shell_LeftToggle),
-		LeftResize: a.t(Label_Shell_LeftResize),
-		Minimize:   a.t(Label_Shell_Minimize),
-		Maximize:   a.t(Label_Shell_Maximize),
-		Restore:    a.t(Label_Shell_Restore),
-		Close:      a.t(Label_Shell_Close),
-		CloseToast: a.t(Label_Shell_CloseToast),
+// SyncLocale applies the UI language to MyGo and the Onevra shell.
+// Onevra's built-in controls (window buttons, sidebar toggle, resize handle)
+// localize from Context.Locale, so the app language must reach MyGo as well.
+// Call on the UI thread after MyGo is ready; the app's own i18n table stays the
+// source of truth for page copy.
+func (a *App) SyncLocale() {
+	// MyGo resolves Locale among the languages the app declares; without this
+	// it assumes English only and SetLocale("zh-Hans") falls back to English.
+	langs := i18n.Languages()
+	tags := make([]string, 0, len(langs))
+	for _, l := range langs {
+		tags = append(tags, mygoLocaleTag(l.Code))
+	}
+	mygo.App.SetLanguages(tags...)
+	mygo.App.SetLocale(mygoLocaleTag(string(a.lang)))
+}
+
+// mygoLocaleTag maps the app's locale codes to the BCP 47 tags MyGo and
+// Onevra name their catalogs with. The app ships "zh", while their Chinese
+// catalog is "zh-Hans"; a bare "zh" resolves to English there.
+func mygoLocaleTag(code string) string {
+	switch code {
+	case "zh":
+		return "zh-Hans"
+	default:
+		return code
 	}
 }
 
@@ -198,8 +213,9 @@ func (a *App) applyLanguage(code string) {
 		a.set.logLevelSel = a.logLevelLabel(a.set.logLevel)
 	}
 	// Sync the window shell's built-in control labels (minimize/close, etc.).
-	if a.shell != nil {
-		a.shell.SetLabels(a.ShellLabels())
+	// Onevra localizes them from MyGo's locale rather than per-label strings.
+	if a.win != nil {
+		a.SyncLocale()
 	}
 }
 
@@ -393,7 +409,8 @@ func (a *App) HeaderRegion(c *myui.Context) {
 				myui.Image(c, src).Size(18, 18).Fit(myui.Contain)
 			}
 		}
-		myui.Text(c, a.pageTitle(a.page)).FontSize(16).Bold()
+		myui.Text(c, a.pageTitle(a.page)).FontSize(16).Bold().
+			ContentTransition(motionText)
 	}))
 }
 
@@ -496,28 +513,42 @@ func (a *App) contentBody(c *myui.Context) {
 	a.syncWindowIcon()
 	a.refreshStatus(c)
 	t := c.Theme()
-	myui.Column(c).Fill().Grow(1).Padding(0).MaxWidth(contentMaxWidth).Children(func() {
+	// Clip so a leaving page's copy of a wider page cannot paint beside a page
+	// that is narrower (the capped form pages on a wide window).
+	body := myui.Column(c).Fill().Grow(1).Padding(0).Clip()
+	// Data pages (tables, lists) fill the window; forms and prose stop at contentMaxWidth.
+	// The cap keeps the body left-aligned with the page title rather than centering it.
+	if cap := contentCap(a.page); cap > 0 {
+		body.MaxWidth(cap)
+	}
+	body.Children(func() {
 		if a.startErr != "" {
 			myui.Text(c, fmt.Sprintf(a.t(Msg_BackendStartFailed), a.startErr)).
 				TextColor(t.Danger).FontSize(13).Padding(8).
 				Background(t.Surface).Radius(t.Radius)
 		}
-		switch a.page {
-		case PageDashboard:
-			a.dashboardView(c)
-		case PageConnections:
-			a.connectionsView(c)
-		case PageLogViewer:
-			a.logViewerView(c)
-		case PageSQLExplorer:
-			a.sqlExplorerView(c)
-		case PageProtocols:
-			a.protocolsView(c)
-		case PageVariables:
-			a.variablesView(c)
-		case PageSettings:
-			a.settingsView(c)
-		}
+		// Keyed by page: a switch fades the new page in over the old one, which
+		// fades out underneath it. The page's state is already the new page's, so
+		// layout, clicks and the tests see the final frame at once.
+		page := myui.Column(c).Key(a.page).Fill().Grow(1).Transition(motionPage)
+		page.Children(func() {
+			switch a.page {
+			case PageDashboard:
+				a.dashboardView(c)
+			case PageConnections:
+				a.connectionsView(c)
+			case PageLogViewer:
+				a.logViewerView(c)
+			case PageSQLExplorer:
+				a.sqlExplorerView(c)
+			case PageProtocols:
+				a.protocolsView(c)
+			case PageVariables:
+				a.variablesView(c)
+			case PageSettings:
+				a.settingsView(c)
+			}
+		})
 	})
 }
 

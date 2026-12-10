@@ -77,4 +77,7 @@ func TestSQLQueryGridLayout(t *testing.T) {
 	if app.sql.total != 42 || len(app.sql.result.Rows) != 1 {
 		t.Errorf("unexpected result state: total=%d rows=%d", app.sql.total, len(app.sql.result.Rows))
 	}
+	if !app.sql.rows.VirtualColumns {
+		t.Errorf("the SQL result table should build only the columns in view")
+	}
 }

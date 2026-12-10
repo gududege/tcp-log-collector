@@ -39,10 +39,15 @@ type sqlExplorerState struct {
 	tables   []string
 
 	// SELECT field multi-select: selectAll (or no selected fields) means `*`;
-	// selectedFields stores the column names explicitly checked by the user.
+	// selectedFields stores the column names explicitly checked by the user,
+	// fieldOrder is the order the fields are listed in — in the picker and in
+	// the SELECT list alike — and an empty order means the default (primary key
+	// first, then by name). fieldsList is the picker's draggable list.
 	selectAll      bool
 	selectedFields map[string]bool
+	fieldOrder     []string
 	fieldsOpen     bool
+	fieldsList     myui.ListState
 
 	// Table metadata is cached by "database file + table name": metaKey is the key of the most recent load (or load attempt),
 	// metaTable is the table that the column info actually belongs to, and metaOK indicates that this load succeeded (column info is usable).
@@ -134,7 +139,8 @@ func sqlLabelWidth(c *myui.Context) float32 { return c.Theme().Rem(6.5) }
 
 // sqlQueryGrid renders the first two rows: a 3-column grid; the first row is "database file / data table"
 // (third column left empty), and the second row is "fields / WHERE / ORDER BY"; columns are equal width and
-// controls stretch with the column width. The per-page row count LIMIT is in the pager below, next to the page buttons.
+// controls stretch with the column width up to the grid's own measure (see below). The per-page row count
+// LIMIT is in the pager below, next to the page buttons.
 func (a *App) sqlQueryGrid(c *myui.Context) {
 	s := &a.sql
 	t := c.Theme()
@@ -144,7 +150,11 @@ func (a *App) sqlQueryGrid(c *myui.Context) {
 	labelWidth := sqlLabelWidth(c)
 
 	var fieldsAnchor myui.Element
-	myui.Grid(c).FillWidth().Columns(3).Gap(t.Space(1.5)).Children(func() {
+	// The query conditions are a form, not data: past this width the controls stop growing
+	// instead of stretching into a row of very wide dropdowns on a wide screen. The grid already
+	// fits the minimum window width, so only wider windows see the cap; the statement input and
+	// the result table below still fill the page.
+	myui.Grid(c).FillWidth().Columns(3).Gap(t.Space(1.5)).MaxWidth(t.Rem(72)).Children(func() {
 		a.sqlFileCell(c, labelWidth)
 		a.sqlTableCell(c, labelWidth)
 		// Leave the first row's third column empty as a placeholder: the field selector moves to the second row's first column.
@@ -307,7 +317,8 @@ func (a *App) sqlAutoRefreshField(c *myui.Context) {
 		}
 		if matchesAnyTranslation(Label_Option_Custom, s.autoRefreshSel) {
 			custom := myui.TextInput(c, &s.autoRefreshCustom).Width(t.Rem(4)).
-				Placeholder("s").Label(a.t(Label_Field_AutoRefreshSeconds))
+				Placeholder("s").Label(a.t(Label_Field_AutoRefreshSeconds)).
+				Transition(motionFade)
 			if custom.Changed() || custom.Submitted() {
 				a.applySQLAutoRefreshSelection()
 			}
@@ -357,6 +368,8 @@ func (a *App) sqlResultPane(c *myui.Context) {
 			cols := a.sqlResultColumns()
 			s.rows.Selection = &s.resultSelection
 			s.rows.CellSelect = true
+			// Wide results build only the columns in view; every result column has a width.
+			s.rows.VirtualColumns = true
 			s.rows.CellsStyle = a.tableCellsStyle(t, t.Background)
 			s.rows.Label = func(row int) string {
 				if row < 0 || row >= len(s.result.Rows) {
@@ -399,6 +412,8 @@ func (a *App) sqlResultColumns() []myui.TableColumn {
 		cols[i] = myui.TableColumn{
 			Title: col.Name, ID: col.Name,
 			Width: 150, MinWidth: 60, Align: myui.Start,
+			// The first column stays visible while the rest scrolls sideways.
+			Frozen: i == 0,
 		}
 	}
 	return cols
@@ -590,9 +605,14 @@ func (a *App) sqlEditorChanged() {
 		s.tableSel = parts.Table
 	}
 	if parts.Select != "" {
-		if all, fields, ok := parseSQLSelectState(parts.Select); ok {
+		if all, fields, order, ok := parseSQLSelectState(parts.Select); ok {
 			s.selectAll = all
 			s.selectedFields = fields
+			// The typed column order is the field order from now on: the picker
+			// shows it, and a later rebuild of the statement keeps it.
+			if len(order) > 0 {
+				s.fieldOrder = mergeSQLFieldOrder(order, a.sqlFieldOrder())
+			}
 		}
 	}
 	s.where = parts.Where
@@ -853,6 +873,9 @@ func (a *App) sqlPager(c *myui.Context) {
 			total, s.page, pages)
 	}
 	myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+		if s.running {
+			myui.Spinner(c).Label(a.t(Label_SQLRunning))
+		}
 		a.dataText(mutedText(c, status).FontSize(t.FontSize - 2).SingleLine()).
 			Shrink(1).MinWidth(0)
 		myui.Spacer(c).Grow(1)

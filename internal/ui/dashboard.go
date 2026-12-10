@@ -85,37 +85,37 @@ func (a *App) dashboardAlerts(c *myui.Context) {
 		return
 	}
 	t := c.Theme()
-	myui.Column(c).Gap(t.Space(1.5)).Padding(t.Space(2.5)).
+	root := myui.Column(c).Gap(t.Space(1.5)).Padding(t.Space(2.5)).
 		Background(t.Surface).Radius(t.Radius).Border(1, t.Warning).
-		Role(myui.RoleAlert).
-		Children(func() {
-			myui.Row(c).Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
-				myui.Icon(c, lucide.TriangleAlert()).Size(16, 16).TextColor(t.Warning)
-				myui.Text(c, fmt.Sprintf(a.t(Fmt_WarningsTitle), len(active))).Bold().TextColor(t.Warning)
-				myui.Badge(c, fmt.Sprint(len(active)))
-				myui.Spacer(c).Grow(1)
-				if actionButton(c, a.t(Label_Button_AckAll)).Clicked() {
-					a.ctrl.AckAllAlerts()
+		Role(myui.RoleAlert).Transition(motionAlert)
+	root.Children(func() {
+		myui.Row(c).Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+			myui.Icon(c, lucide.TriangleAlert()).Size(16, 16).TextColor(t.Warning)
+			myui.Text(c, fmt.Sprintf(a.t(Fmt_WarningsTitle), len(active))).Bold().TextColor(t.Warning)
+			myui.Badge(c, fmt.Sprint(len(active)))
+			myui.Spacer(c).Grow(1)
+			if actionButton(c, a.t(Label_Button_AckAll)).Clicked() {
+				a.ctrl.AckAllAlerts()
+				a.dash.lastRefresh = time.Time{}
+			}
+		})
+		for _, al := range active {
+			// Alert text is rendered in the current language (Key is the message identifier, Args are parameters).
+			msg := fmt.Sprintf(a.t(al.Key), al.Args...)
+			if al.Count > 1 {
+				// Alerts of the same kind are aggregated by kind: show the cumulative occurrence count.
+				msg = fmt.Sprintf("%s ×%d", msg, al.Count)
+			}
+			myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+				myui.Icon(c, lucide.TriangleAlert()).Size(14, 14).TextColor(t.Warning)
+				myui.Text(c, msg).FontSize(t.FontSize - 1).Grow(1).Wrap()
+				if actionButton(c, a.t(Label_Button_Ack)).Clicked() {
+					a.ctrl.AckAlert(al.ID)
 					a.dash.lastRefresh = time.Time{}
 				}
 			})
-			for _, al := range active {
-				// Alert text is rendered in the current language (Key is the message identifier, Args are parameters).
-				msg := fmt.Sprintf(a.t(al.Key), al.Args...)
-				if al.Count > 1 {
-					// Alerts of the same kind are aggregated by kind: show the cumulative occurrence count.
-					msg = fmt.Sprintf("%s ×%d", msg, al.Count)
-				}
-				myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-					myui.Icon(c, lucide.TriangleAlert()).Size(14, 14).TextColor(t.Warning)
-					myui.Text(c, msg).FontSize(t.FontSize - 1).Grow(1).Wrap()
-					if actionButton(c, a.t(Label_Button_Ack)).Clicked() {
-						a.ctrl.AckAlert(al.ID)
-						a.dash.lastRefresh = time.Time{}
-					}
-				})
-			}
-		})
+		}
+	})
 }
 
 func queuePercent(st Status) float64 {

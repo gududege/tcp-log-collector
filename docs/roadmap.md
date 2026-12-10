@@ -65,7 +65,7 @@
 
 已交付：
 
-- mygo 原生 UI + Onevra 侧边栏外壳；窗口最小 1100×640，主内容最大宽度 1280。
+- mygo 原生 UI + Onevra 侧边栏外壳；窗口最小 1100×640；数据页（Dashboard/日志浏览/SQL 查询）内容随窗口铺满，表单与长文页保持 1280 DIP 上限。
 - Dashboard：接收/速率/连接/队列、当前库文件/大小/下次轮转、协议错误、写入统计、告警确认。
 - Connections：列表 + 表单、新建/保存/删除/启动/停止、运行态、远程客户端。
 - Log Viewer（重设计为原始报文打印器）：DAT/MSG、ASCII/HEX、折叠、过滤、暂停、Clear、多选复制、列表/表格视图、行数上限。
@@ -73,7 +73,7 @@
 - Settings：通用/采集与存储/SQL/外观/关于五个分类；即时生效与需重启项明确区分；关于页展示版本与仓库链接。
 - Protocols：按协议分 tab 展示内嵌中英文说明。
 - 无窗口验证：虚拟列表、剪贴板、多行输入（含输入法）。
-- 界面多语言（en 默认 / zh）、主题色、明暗模式、字体/字号/字重/行高、密度、斑马纹、表格视图、等宽数字、状态栏模式。
+- 界面多语言（en 默认 / zh）、主题色、明暗模式、字体/字号/字重/行高、密度、斑马纹、表格视图、等宽数字、状态栏模式；轻量原生动效（页面/标签淡入、弹层弹出、日志跟随滑行、计数滚动、变量值高亮），遵循系统“减少动态效果”。
 - 开机自启（Windows HKCU Run）。
 - 原始报文 `logs_*.log` 写入与轮转。
 
@@ -85,6 +85,7 @@
 
 - SQL Explorer：
   - 文件/表/字段/WHERE/ORDER BY 与 SQL 编辑器双向实时同步；
+  - 字段下拉拖动排序（列顺序即 SELECT 顺序，编辑器里手写的列顺序反向回填）；
   - 高级条件面板（AND/OR、字段、操作符、值、增删/清空/重置/应用）；
   - 排序面板（多行字段 + ASC/DESC、增删/清空/重置/应用）；
   - 字段/操作符/值/AND/OR 循环补全；Tab 接受、Ctrl+Enter 执行；
@@ -206,7 +207,7 @@
 ## 10. 发布与版本
 
 - 推送 `main` 后，GitHub Actions `.github/workflows/release.yml` 读取 `main.go` 的 `version`；若已有 `v<version>` Release 则跳过，否则创建标签并运行 `goreleaser release --clean`，发布三平台归档与 `checksums.txt`。
-- 应用版本固定来自 `main.go` 的 `version`（当前 `0.0.1`），与是否使用 GoReleaser、是否快照构建无关；Settings → About 显示该值。
+- 应用版本固定来自 `main.go` 的 `version`（当前 `0.0.3`），与是否使用 GoReleaser、是否快照构建无关；Settings → About 显示该值。
 - 发布标签 `v<version>` 由工作流从 `main.go` 派生，不是版本来源；不要用 `-X main.version` 覆盖。GoReleaser 的快照版本（无标签时为 `0.0.0-SNAPSHOT-*`）只用于其自身构建元数据，不写入应用版本。
 - 发布新版本只需修改 `main.go` 的 `version` 并推送到 `main`；同名 Release 已存在时工作流不会重复发布。
 - 发布前必须通过：

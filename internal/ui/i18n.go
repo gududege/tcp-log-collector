@@ -94,6 +94,7 @@ const (
 	Hint_RawLogEmpty                     = "Hint_RawLogEmpty"
 	Hint_SQLExplorer                     = "Hint_SQLExplorer"
 	Hint_SQLEditorLink                   = "Hint_SQLEditorLink"
+	Hint_SQLFieldsReorder                = "Hint_SQLFieldsReorder"
 	Hint_SQLNoRows                       = "Hint_SQLNoRows"
 	Hint_SQLNotRun                       = "Hint_SQLNotRun"
 	Hint_SQLParseFailed                  = "Hint_SQLParseFailed"
@@ -340,13 +341,6 @@ const (
 	Label_Field_LocalPort     = "Label_Field_LocalPort"
 	Label_Field_RemoteIP      = "Label_Field_RemoteIP"
 	Label_Field_RemotePort    = "Label_Field_RemotePort"
-	Label_Shell_Close         = "Label_Shell_Close"
-	Label_Shell_CloseToast    = "Label_Shell_CloseToast"
-	Label_Shell_LeftResize    = "Label_Shell_LeftResize"
-	Label_Shell_LeftToggle    = "Label_Shell_LeftToggle"
-	Label_Shell_Maximize      = "Label_Shell_Maximize"
-	Label_Shell_Minimize      = "Label_Shell_Minimize"
-	Label_Shell_Restore       = "Label_Shell_Restore"
 	Label_Window_ClosingTitle = "Label_Window_ClosingTitle"
 )
 

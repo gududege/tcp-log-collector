@@ -52,8 +52,8 @@
 | 模块 | 技术 |
 |---|---|
 | 开发语言 | Go 1.27.3（`go.mod` 锁定） |
-| 桌面 UI | `github.com/egoist/mygo v0.9.0`（原生自绘，Direct3D 11，无 WebView） |
-| UI 组件与主题 | `github.com/oneo-me/onevra/source v2026.9` |
+| 桌面 UI | `github.com/egoist/mygo v0.11.1`（原生自绘，Direct3D 11，无 WebView） |
+| UI 组件与主题 | `github.com/oneo-me/onevra/source v0.2026.19` |
 | 数据库 | SQLite（`modernc.org/sqlite v1.61.1`，纯 Go） |
 | 数据库访问 | `database/sql` |
 | TCP | Go 标准库 `net` |
@@ -73,7 +73,7 @@
 - UI 线程不得执行阻塞网络操作或耗时 SQL；后台结果通过 `window.Update` 回到 UI 线程。
 - 所有数据库写入（含轮转）只能由 Writer goroutine 执行。
 - **只有 UI 文案本地化**：界面文案通过 `internal/i18n` 提供中文 / English（默认 English）；CLI help、日志、错误消息、代码注释、脚本输出统一使用英文。
-- **版本号单一来源**：应用版本固定写在 `main.go` 的 `version`（当前 `0.0.1`）；GoReleaser、快照构建与手工构建都不得用 `-X main.version` 覆盖。发布标签 `v<version>` 由 GitHub Actions 从该值派生。
+- **版本号单一来源**：应用版本固定写在 `main.go` 的 `version`（当前 `0.0.3`）；GoReleaser、快照构建与手工构建都不得用 `-X main.version` 覆盖。发布标签 `v<version>` 由 GitHub Actions 从该值派生。
 
 ## 4. 功能需求
 
@@ -301,14 +301,14 @@ UI 关闭时先在后台执行上述流程，完成后再真正销毁窗口，�
 
 ### 4.7 桌面 UI
 
-UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，设置固定在左下角；主内容最大宽度 1280 DIP，最小窗口宽度 1100 DIP。所有文案由 `internal/i18n` 渲染；所有页面只通过 `ui.Controller` 访问后台。
+UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，设置固定在左下角；最小窗口宽度 1100 DIP。内容宽度按页面区分：Dashboard/Log Viewer/SQL Explorer 随窗口铺满，Connections/Settings/Variables/Protocols 保持 1280 DIP 内容上限（表单与长文可读性）；SQL 查询条件网格另受 `Rem(72)` 上限约束，语句输入与结果表仍铺满。所有文案由 `internal/i18n` 渲染；所有页面只通过 `ui.Controller` 访问后台。动效只做状态变化的呈现：页面/标签页交叉淡入、SQL 弹层弹出、实时日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮、交互面颜色渐变；全部使用 mygo 原生 paint-time 动画，无常驻循环、无额外资源，并遵循系统“减少动态效果”设置。
 
 | 页面 | 需求 |
 |---|---|
 | **Dashboard** | 接收总数、平滑速率（约 2s 时间常数）、活跃连接、队列积压；当前库文件/大小/下次轮转/数据目录/Writer 状态/最后提交；解包重同步、丢弃字节、解析失败、连接错误、空闲超时；写入统计与运行时长；未确认告警区（逐条/全部确认）；500ms 刷新，失焦持续，最小化随帧暂停，恢复立即补一次 |
 | **Connections** | 左侧连接列表，右侧编辑表单；名称/类型/协议/本地或远端地址/随应用自启/重连间隔/空闲超时；新建、保存、删除、启动、停止；运行中禁止编辑与删除；Server 显示远程客户端列表与每连接接收统计；Client 显示状态/最近错误/下次重连 |
 | **Log Viewer** | 原始 TCP 报文 + 连接事件打印器，不做协议解析、不查库；每次 socket Read 一条 DAT（含半包/粘包/垃圾字节），连接建立/断开各一条 MSG；批量缓冲（满 10 条或最久 1s）后进入内存环形缓冲；列表/表格两种视图（表格可调列宽与列顺序）；来源模糊过滤、暂停/恢复、Clear、Write to log、多选右键复制；上方列表 + 下方换行详情；行数上限 50–5000（默认 500，保存立即生效）；统计自 Clear 起累计 |
-| **SQL Explorer** | dbx 风格只读工作台；文件/表/字段/WHERE/ORDER BY 查询条与单行 SQL 编辑器双向同步；WHERE/ORDER BY 快捷弹窗；字段与关键字补全（Tab 接受，Ctrl+Enter 执行）；默认 `ORDER BY id DESC`、LIMIT 100（1–5000）；COUNT + LIMIT/OFFSET 分页；保存/加载常用查询；导出 CSV/XLSX/JSON/Markdown；自动刷新（关闭/2s/5s/10s/30s/60s/300s/自定义，最小化暂停）；结果原生表格可调列宽/列顺序 |
+| **SQL Explorer** | dbx 风格只读工作台；文件/表/字段/WHERE/ORDER BY 查询条与单行 SQL 编辑器双向同步；字段下拉可拖动排序（顺序即 SELECT 列顺序，编辑器里手写的列顺序会反向同步到下拉；`SELECT *` 下首次拖动转为显式列清单）；WHERE/ORDER BY 快捷弹窗；字段与关键字补全（Tab 接受，Ctrl+Enter 执行）；默认 `ORDER BY id DESC`、LIMIT 100（1–5000）；COUNT + LIMIT/OFFSET 分页；刷新/自动刷新保持列顺序；保存/加载常用查询；导出 CSV/XLSX/JSON/Markdown；自动刷新（关闭/2s/5s/10s/30s/60s/300s/自定义，最小化暂停）；结果原生表格可调列宽/列顺序 |
 | **Protocols** | 按已注册协议分 tab，只读渲染内嵌协议说明 Markdown；文档语言随界面语言切换 |
 | **Variables** | PLC 变量调试：浏览器式 tab 条（双击重命名、× 关闭带确认、+ 新建；空配置不自动建 tab）；连接卡片（S7/OPC UA 参数表单、已连接锁定、名称/目标内联查重、连接/断开/删除）；变量网格（名称/地址/类型/周期/当前值/写值/读/写/删除，S7 地址实时校验，OPC UA 浏览弹窗）；详见 §4.12 |
 | **Settings** | 五个分类：通用（语言即时生效、开机自启、数据保留说明）；采集与存储（队列/批量/WAL、轮转 cron 与大小阈值、日志级别与保留天数、Log Viewer 行数）；SQL（超时与最大行数）；外观（主题色、明暗模式、字体族/字号/粗细/行高、密度、斑马纹、表格视图、等宽数字、状态栏模式，均即时生效）；关于（只读展示应用版本与仓库链接） |
@@ -334,7 +334,7 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 
 #### 4.7.3 版本与 About
 
-- `main.go` 定义包级变量 `version`（当前 `0.0.1`），是所有构建方式的唯一版本来源；本地 `go build`、GoReleaser 快照与 CI 标签构建都直接使用该值，构建配置不得覆盖。
+- `main.go` 定义包级变量 `version`（当前 `0.0.3`），是所有构建方式的唯一版本来源；本地 `go build`、GoReleaser 快照与 CI 标签构建都直接使用该值，构建配置不得覆盖。
 - Settings → About 只读展示 `TCP Log Collector`、当前版本与仓库链接 <https://github.com/gududege/tcp-log-collector>；点击链接用系统默认浏览器打开。
 - GitHub Actions `.github/workflows/release.yml` 在 push `main` 后检查 `v<version>` Release；不存在则创建标签、运行 `goreleaser release --clean` 并发布三平台归档与校验和；已存在则跳过。
 - 版本号不参与配置持久化，也不改变任何采集/存储行为。

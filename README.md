@@ -8,21 +8,25 @@
 
 当前已完成核心数据链路、连接管理、协议插件化与桌面 UI；压测、数据保留与跨文件查询见 [路线图](docs/roadmap.md)。
 
+## 界面截图
+
+![TCP Log Collector Dashboard](docs/screenshot.png)
+
 ## 功能概览
 
 - **TCP 连接**：多 Server 实例 / 多 Client 实例，每连接独立协议；Client 指数退避重连，KeepAlive 30s，可配读空闲超时；运行中禁止修改，需先停止。
 - **协议插件**：编译期注册、按连接选择；内置 `Protocol_CSV_ASCII`（长度前缀 + 逗号分隔，逐字节重同步，协议错误不关闭连接）；新增协议只需增加协议包与注册。
 - **可靠写入**：所有连接共用一个中央队列（默认 10000，满即阻塞形成背压）；唯一 Writer 按协议分组、每批 500 条或 500ms 提交；失败最多 3 次后整组丢弃并产生待确认告警。
 - **数据库轮转**：每个库文件是独立完整数据库；按 cron（默认每月 1 号 0:00）或主库 + WAL 大小轮转；启动自动打开最新文件并批量迁移历史库。
-- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
+- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；轻量原生动效（页面/标签交叉淡入、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
 - **PLC 变量调试**：Variables 页通过 S7（gos7）与 OPC UA（gopcua）连接 PLC，读/写内部变量——地址实时校验、按秒轮询或手动读写、写入回读；OPC UA 支持地址空间浏览与类型识别（UDT 展开选成员）。独立于采集链路：永不自动连接、不经队列、不写库。
-- **SQL 工作台**：字段多选、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；始终使用只读连接。
+- **SQL 工作台**：字段多选与拖动排序（列顺序即 SELECT 顺序，与编辑器双向同步）、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；始终使用只读连接。
 - **原始报文旁路**：每次 socket Read 与连接事件进入内存 Hub，可在 Log Viewer 查看；可选写入与库文件同规则轮转的 `logs_*.log`。
 
 ## 环境要求
 
 - Go **1.27.3**（以 `go.mod` 为准）。
-- **纯 Go、不使用 CGO**：SQLite 使用 `modernc.org/sqlite`，UI 使用 `github.com/egoist/mygo v0.9.0`（Direct3D 11 原生绘制，无需 WebView2），组件与主题使用 `github.com/oneo-me/onevra/source v2026.9`；PLC 变量调试使用 `github.com/robinson/gos7` 与 `github.com/gopcua/opcua v0.9.1`。
+- **纯 Go、不使用 CGO**：SQLite 使用 `modernc.org/sqlite`，UI 使用 `github.com/egoist/mygo v0.11.1`（Direct3D 11 原生绘制，无需 WebView2），组件与主题使用 `github.com/oneo-me/onevra/source v0.2026.19`；PLC 变量调试使用 `github.com/robinson/gos7` 与 `github.com/gopcua/opcua v0.9.1`。
 - 发布构建额外需要 GoReleaser v2 与 UPX；本机开发不需要，GitHub Actions 会自动安装。
 
 ## 构建与运行
@@ -54,7 +58,7 @@ go build -o bin\simclient.exe .\cmd\simclient
 goreleaser build --snapshot --clean
 ```
 
-应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.1`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
+应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.3`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
 
 `goreleaser build --snapshot` 的产物位于 `dist/`：`windows-amd64_windows_amd64_v1/tcp-log-collector.exe`、`linux-amd64_linux_amd64_v1/tcp-log-collector`、`darwin-arm64_darwin_arm64_v8.0/tcp-log-collector`。CI 发布时 `goreleaser release` 还会生成平台归档与校验和并上传到 GitHub Release。
 

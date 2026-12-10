@@ -363,10 +363,11 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `backend.go`：`Controller` 实现、只读 SQL 连接 LRU、配置读写、开机自启。
 - `controller.go`：UI 与后台的接口与 DTO。
 - `appearance.go`：主题色调色板推导、明暗模式、字体/字重/行高/密度。
+- `motion.go`：动效时长与预设（`ElementTransition`/`ContentTransition`/`FollowAnimation`/绘制高亮），仅 paint-time，见 §9。
 - 页面文件：`dashboard.go`、`connections.go`、`logviewer.go`、`sqlexplorer.go`、`settings.go`、`protocols.go`、`variables.go`（PLC 变量页：浏览器式 tab 条、连接卡片、变量网格、防抖保存与切页 flush）、`variables_browse.go`（OPC UA 浏览弹窗：懒加载树、类型解析回填）；`settings.go` 内含通用 / 采集与存储 / SQL / 外观 / 关于五个分类，关于页展示版本与仓库链接。
-- SQL 子组件：`sqlfields.go`（字段多选）、`sqlstatement.go`（语句构建/解析）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件）、`sqlpicker.go`（排序面板）、`sqlqueries.go`（保存/加载）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
+- SQL 子组件：`sqlfields.go`（字段多选 + 拖动排序：`fieldOrder` 是下拉与 SELECT 列表共用的列顺序，拖动经 `ListState.Reorder` 落地并即时重写语句；编辑器里手写的列顺序经 `parseSQLSelectState` 反填回下拉）、`sqlstatement.go`（语句构建/解析）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件）、`sqlpicker.go`（排序面板）、`sqlqueries.go`（保存/加载）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
 - 通用控件与格式化：`widgets.go`、`dataview.go`。
-- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗。
+- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗；`motion_test.go` 覆盖页面/弹层/计数/日志跟随/变量高亮动效；`layout_width_test.go`、`table_layout_test.go`、`sqlfieldorder_test.go` 覆盖宽屏内容上限、表格布局与字段拖动排序。
 
 UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`）回到 UI 线程，并在停止后丢弃迟到结果。
 
@@ -452,7 +453,7 @@ UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`�
 
 ## 9. UI 架构
 
-- 外壳：`sidebar.NewShell`，左侧导航 + 顶部标题 + 主内容 + 底部状态栏；窗口最小 1100×640，主内容最大宽度 1280。
+- 外壳：`sidebar.NewShell`，左侧导航 + 顶部标题 + 主内容 + 底部状态栏；窗口最小 1100×640。内容宽度按页面区分（`contentCap`）：Dashboard/Log Viewer/SQL Explorer 随窗口铺满（列表与表格每多一 DIP 都有用），Connections/Settings/Variables/Protocols 保持 1280 DIP 上限（表单与长文可读性），上限列左对齐以对齐标题栏。SQL 查询条件网格另有 `Rem(72)` 上限，避免超宽屏把下拉框拉成条状；其上的语句输入与下方的结果表仍铺满。
 - 页面状态集中在 `ui.App` 的 `dash/conn/logs/sql/proto/set` 结构体，所有字段只在 UI 线程访问。
 - 数据刷新：
   - Dashboard/状态栏：500ms 节流，`c.After` 续约；
@@ -460,6 +461,7 @@ UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`�
   - SQL：250ms 心跳驱动自动刷新与去抖查询；
   - 最小化时 mygo 持帧，轮询暂停；恢复后首帧立即补一次。
 - 外观：`Theme` 回调每帧执行，主题色/字体/密度叠加在 Onevra 基础主题上；明暗模式通过 `mygo.Theme.SetSource` 影响原生 chrome。
+- 动效：集中在 `internal/ui/motion.go` 的命名时长与预设。只使用 MyGo 的 paint-time 机制——`ElementTransition`（颜色与 Enter/Exit）、`ContentTransition`（数字/文本/图标）、`ListState.FollowAnimation`、`Draw`+`Painter.AnimationFrame`——动画帧不重建 view、不做布局动画；无常驻 `Loop`/ticker，所有动画 ≤400ms 且必然停止。系统“减少动态效果”由 MyGo 自动尊重，手写的值高亮在 view 中检查 `c.Preferences().ReduceMotion`。页面切换为纯淡入淡出（不位移：Enter 的位姿会让点击目标在最初几帧偏离布局，靠近窗口边缘时可能点错）；侧边栏/分段控件/连接列表等“背景与文字色同时翻转”的选中态保持瞬时，避免半透明背景上的对比度空窗。
 - i18n：页面文案全部通过 `a.t(key)`；语言切换即时重建本地化下拉选项与窗口标签。i18n 只覆盖 UI 文案，CLI、日志、错误与代码注释统一英文。
 - About：`ui.Options.Version` 由 `main.go` 的 `version` 传入；`settingsAboutView` 只读展示版本与 `RepositoryURL`（`myui.Link` 打开系统浏览器）。构建配置不得覆盖该值。
 
@@ -490,6 +492,7 @@ Dashboard 与状态栏是主要观测面；应用日志是事实来源。
   - `internal/app/lock_test.go`：单实例锁；
   - `internal/ui/mygo_verify_test.go`：无窗口 UI 能力验证；
   - `internal/ui/view_test.go`：七页渲染与交互（含 `variables_test.go` 的 Variables 页交互）；
+  - `internal/ui/motion_test.go`：动效触发与收敛（冻结时钟下 `Advance` 到稳定）；`layout_width_test.go`/`table_layout_test.go`/`sqlfieldorder_test.go`：宽屏布局与字段排序；
   - `internal/plc/`：地址/值解析、Manager 状态与日志、`isConnErr`；`opcua_e2e_test.go` 需 `PLC_E2E=1` + gopcua node_server；
   - `tests/integration_test.go`、`tests/phase23_test.go`：真实 TCP → SQLite 端到端。
 - 测试命令：`go test -p 1 ./...`（GoReleaser 的 before hook 也使用 `-p 1`，规避 Windows 链接器并发启动子进程的偶发冲突）。
@@ -523,7 +526,8 @@ GitHub Actions `.github/workflows/release.yml`：push `main` 后读取 `main.go`
 
 ## 14. 已知约束与风险
 
-- **mygo 仍为 0.x**：API 可能变化；升级需跑 `internal/ui` 全量测试并重新验证无窗口能力。
+- **mygo / Onevra 版本升级**：当前锁定 `mygo v0.11.1` + `onevra/source v0.2026.19`。两者仍在快速迭代（mygo 1.0 仅有 beta），升级必须跑 `internal/ui` 全量测试并复验无窗口能力、Shell 内置控件的本地化与表格/列表行为；1.0 待 Onevra 适配后再评估。Onevra 内置控件文案由 `Context.Locale()` 驱动，应用语言经 `App.SyncLocale`（`mygo.App.SetLocale`）同步。
+- **MyGo 0.11.1 表格 Frozen 与弹性列不可共存**：`TableColumn.Frozen` 与 `Width: 0`（共享剩余宽度）的列同时出现时，`tableGeometry` 返回空的列起点却仍给前导 Frozen 列定位，布局阶段越界 panic。Log Viewer 的 Message 列依赖 `Width: 0` 铺满宽度，因此该表不使用 Frozen；SQL 结果表全部列都有宽度，可正常冻结首列。升级 MyGo 后先确认此缺陷是否修复，再决定是否给日志表恢复冻结时间列。
 - **Windows 文件锁**：旧库文件在 UI 只读连接持有时可能阻塞 checkpoint/删除；`checkpointRetry` 与 `closeWithRetry` 只能缓解，不能完全消除。
 - **重同步误帧**：垃圾数据或 Description 中恰好形成合法帧时可能产生误帧；被丢弃的失败帧无法追溯（原始 HEX 不入库）。
 - **背压传导**：队列满会阻塞 Receiver，进而收缩 TCP 接收窗口；设备端需具备缓冲/重发能力。

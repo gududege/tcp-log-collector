@@ -23,7 +23,7 @@ import (
 // version is the application version and the single source of truth.
 // Change it here only; local builds and GoReleaser builds must both use this
 // value. Build configuration must not override it via linker -X flags.
-var version = "0.0.2"
+var version = "0.0.3"
 
 func main() {
 	if err := run(); err != nil {
@@ -85,6 +85,9 @@ func runUI(a *app.App) error {
 		// after a Settings change.
 		// Create the window hidden and bind the update channel first, so
 		// background results cannot mutate UI state before the first frame.
+		// Localized built-in shell controls: Onevra localizes them from MyGo's
+		// locale, so apply the app language before the window is created.
+		uiApp.SyncLocale()
 		shell := sidebar.NewShell(sidebar.ShellOptions{
 			Title:        "TCP Log Collector",
 			Width:        1280,
@@ -99,9 +102,6 @@ func runUI(a *app.App) error {
 			ContentTitle: uiApp.HeaderRegion,
 			LeftWidth:    220,
 		})
-		// Localized labels for the window's built-in controls (minimize, close,
-		// and so on).
-		shell.SetLabels(uiApp.ShellLabels())
 		uiApp.AttachShell(shell)
 		win := shell.Window()
 

@@ -39,12 +39,16 @@ func (a *App) protocolsView(c *myui.Context) {
 	myui.Column(c).Fill().Grow(1).Gap(t.Space(2)).Children(func() {
 		myui.Tabs(c, &s.tab, names...)
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
-			src, ok := protocoldocs.Markdown(names[s.tab], string(a.lang))
-			if !ok {
-				mutedText(c, a.t(Hint_NoProtocolDoc)).FontSize(t.FontSize)
-				return
-			}
-			markdown.View(c, src, &s.opts)
+			// Keyed by tab: another protocol's document crossfades in.
+			body := myui.Column(c).Key(s.tab).FillWidth().Transition(motionFade)
+			body.Children(func() {
+				src, ok := protocoldocs.Markdown(names[s.tab], string(a.lang))
+				if !ok {
+					mutedText(c, a.t(Hint_NoProtocolDoc)).FontSize(t.FontSize)
+					return
+				}
+				markdown.View(c, src, &s.opts)
+			})
 		})
 	})
 }

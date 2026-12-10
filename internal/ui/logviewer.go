@@ -240,6 +240,9 @@ func (a *App) logViewerView(c *myui.Context) {
 func (a *App) bindRawListState(state *myui.ListState, table bool) {
 	s := &a.logs
 	state.FollowEnd = !s.paused
+	// Glide to the end between polls instead of jumping. The short curve settles
+	// before the next poll, so a busy log does not keep repainting.
+	state.FollowAnimation = &motionFollow
 	state.Key = func(row int) any {
 		if row < 0 || row >= len(s.visible) {
 			return row
@@ -249,6 +252,9 @@ func (a *App) bindRawListState(state *myui.ListState, table bool) {
 	state.Selected = &s.selected
 	state.Selection = &s.chosen
 	state.DragSelect = true
+	// The row chosen here is the copy target; keep it in the accent when focus
+	// moves to the filter or the detail pane (0.11 otherwise paints it gray).
+	state.KeepAccent = true
 	if table {
 		// mygo draws CellsStyle zebra rows only when the table selects cells (CellSelect + Selection);
 		// once enabled, selection behavior matches SQL Explorer, and
@@ -290,12 +296,22 @@ func (a *App) rawLogDetail(c *myui.Context) {
 // and dragging header edges to resize, with the layout stored in s.table.Columns.
 func (a *App) rawTableColumns(c *myui.Context) []myui.TableColumn {
 	t := c.Theme()
+	// No column is Frozen here: MyGo 0.11.1 panics (table.go tableGeometry
+	// returns no column starts once one column shares the room left, yet still
+	// pins the leading Frozen run) as soon as a Frozen column sits beside the
+	// flexible Message below. Pinning buys nothing here anyway: with Message
+	// taking the room left, the fixed columns fit even at the minimum window
+	// width, so the table does not scroll sideways.
 	return []myui.TableColumn{
 		{Title: a.t(Label_Column_ReceivedTime), ID: "time", Width: t.Rem(11), MinWidth: t.Rem(9)},
 		{Title: a.t(Label_Column_Source), ID: "source", Width: t.Rem(16), MinWidth: t.Rem(9)},
 		{Title: a.t(Label_Field_Type), ID: "kind", Width: t.Rem(5), MinWidth: t.Rem(4)},
 		{Title: a.t(Label_Column_Size), ID: "size", Width: t.Rem(7.5), MinWidth: t.Rem(6), Align: myui.End},
-		{Title: a.t(Label_Column_Message), ID: "message", Width: t.Rem(24), MinWidth: t.Rem(10)},
+		// Message has no width: it takes the room the fixed columns leave, so a wide
+		// window widens the message instead of leaving the table short. Narrow windows
+		// shrink it to MinWidth; once the user drags its edge MyGO keeps that width
+		// and it no longer shares the room left.
+		{Title: a.t(Label_Column_Message), ID: "message", MinWidth: t.Rem(12)},
 	}
 }
 
@@ -373,8 +389,10 @@ func (a *App) renderRawRow(c *myui.Context, row int) {
 	if chosen {
 		borderWidth, borderColor = 1.5, selectionBorderColor(t)
 	}
+	flashing := false
 	if current && !s.selAt.IsZero() {
 		if elapsed := c.Now().Sub(s.selAt); elapsed < selectionFlashDuration {
+			flashing = true
 			k := float32(elapsed) / float32(selectionFlashDuration)
 			borderWidth = 3 - 1.5*k
 			borderColor = selectionFlashColor(t).Mix(borderColor, k)
@@ -388,6 +406,11 @@ func (a *App) renderRawRow(c *myui.Context, row int) {
 		card := myui.Column(c).FillWidth().Gap(t.Space(0.5)).
 			Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
 			Background(bg).Border(borderWidth, borderColor)
+		// Hover and selection colors fade. The selection flash already animates
+		// its border itself, so it keeps the instantaneous color.
+		if !flashing {
+			card.Transition(motionColor)
+		}
 		card.ContextMenu(func(m *myui.Menu) {
 			if m.Item(a.t(Label_Button_Copy)).Chosen() {
 				c.WriteClipboard(a.copyRawText(row))
@@ -416,7 +439,8 @@ func (a *App) renderRawRow(c *myui.Context, row int) {
 						}
 					}
 					chevron.Children(func() {
-						myui.Icon(c, icon).Size(12, 12).TextColor(t.TextMuted)
+						myui.Icon(c, icon).Size(12, 12).TextColor(t.TextMuted).
+							ContentTransition(motionText)
 					})
 				}
 				a.dataText(myui.Text(c, r.header).FontSize(headerSize).
@@ -534,9 +558,9 @@ func (a *App) pullRawLogs() {
 
 	a.trimRawRows(a.rawLogRowLimit())
 	a.refreshRawVisible()
-	if !s.paused && len(s.visible) > 0 {
-		s.list.ScrollToEnd()
-	}
+	// FollowEnd (see bindRawListState) keeps the end in view as rows arrive, and
+	// FollowAnimation glides there. Scrolling up stops following, as MyGo's lists
+	// do, rather than yanking the view back on every poll; Pause freezes the data.
 }
 
 // rawLogRowLimit returns the maximum number of rows allowed by the current settings

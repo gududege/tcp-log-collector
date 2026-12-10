@@ -45,7 +45,8 @@ func (a *App) sqlQueryField(c *myui.Context, opts sqlFieldPickerOptions) (myui.E
 	s := &a.sql
 	t := c.Theme()
 	field := myui.Row(c).Key(opts.Key).AlignItems(myui.Center).Gap(8).Height(34).
-		Padding(0, 6).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+		Padding(0, 6).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
+		Transition(motionColor)
 	if opts.Width > 0 {
 		field.Width(opts.Width)
 	}
@@ -88,7 +89,8 @@ func (a *App) sqlFieldPickerButton(c *myui.Context, icon func() *myui.SVG, label
 	t := c.Theme()
 	btn := myui.Row(c).Width(24).Height(24).AlignItems(myui.Center).Justify(myui.Center).
 		Radius(t.Radius).Border(1, t.Border).Background(t.Surface).
-		KeepFocus().Cursor(myui.CursorPointer).Label(label).Tooltip(label)
+		KeepFocus().Cursor(myui.CursorPointer).Label(label).Tooltip(label).
+		Transition(motionColor)
 	btn.Children(func() {
 		components.Icon(c, icon)
 	})
@@ -188,6 +190,7 @@ func (a *App) sqlSortPicker(c *myui.Context, anchor myui.Element, value *string)
 			})
 		})
 	})
+	panel.AttachedOrigin().Transition(motionPop)
 	if panel.Dismissed() {
 		st.open = false
 	}

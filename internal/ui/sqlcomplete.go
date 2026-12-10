@@ -506,7 +506,9 @@ func (a *App) sqlCompletionField(c *myui.Context, kind string, field, input myui
 					})
 					if i == st.index && st.shown != cand {
 						st.shown = cand
-						row.ScrollIntoView()
+						// Glide to a candidate chosen with the keys, so the list
+						// follows the selection instead of jumping.
+						row.ScrollIntoView(myui.ScrollIntoViewOptions{Animation: &motionFollow})
 					}
 					if row.Clicked() {
 						a.sqlCompletionPick(kind, input, value, caret, sugg, cand)

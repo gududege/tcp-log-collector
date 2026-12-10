@@ -38,6 +38,8 @@ type varRowUI struct {
 	nameErr   string
 	lastValue string // last successfully formatted value (kept across read errors)
 	lastTip   string
+	flashRun  uint64    // counts shown value changes, so the highlight replays
+	flashAt   time.Time // when the shown value last changed
 }
 
 // connRowUI is the per-connection widget scratch (NumberInput needs float64,
@@ -231,7 +233,10 @@ func (a *App) variablesView(c *myui.Context) {
 			myui.Text(c, s.actionErr).FontSize(t.FontSize - 1).TextColor(t.Danger).Wrap().Role(myui.RoleAlert)
 		}
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
-			a.varTabContent(c)
+			// Keyed by the active tab: switching crossfades the content, while the
+			// tab's state is already the new one, so the layout is final at once.
+			body := myui.Column(c).Key(s.active).FillWidth().Transition(motionFade)
+			body.Children(func() { a.varTabContent(c) })
 		})
 	})
 
@@ -265,7 +270,8 @@ func (a *App) varTabBar(c *myui.Context) {
 				continue
 			}
 			active := i == s.active
-			btn := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).MaxWidth(t.Rem(18))
+			btn := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).MaxWidth(t.Rem(18)).
+				Transition(motionColor)
 			switch {
 			case active:
 				btn.Background(t.SurfacePressed)
@@ -290,7 +296,8 @@ func (a *App) varTabBar(c *myui.Context) {
 			})
 			// Close button (hidden while it is the only tab).
 			if len(s.cfg.Tabs) > 1 {
-				x := myui.ButtonBase(c).Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius)
+				x := myui.ButtonBase(c).Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius).
+					Transition(motionColor)
 				if x.Hovered() {
 					x.Background(t.SurfaceHover)
 				}
@@ -303,7 +310,8 @@ func (a *App) varTabBar(c *myui.Context) {
 				})
 			}
 		}
-		add := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius)
+		add := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
+			Transition(motionColor)
 		if add.Hovered() {
 			add.Background(t.SurfaceHover)
 		}
@@ -824,11 +832,13 @@ func (a *App) varValueCell(c *myui.Context, conn *config.VarConnection, def *con
 	if st, ok := a.vars.statuses[conn.ID]; ok {
 		if v, ok := st.Vars[def.ID]; ok {
 			if v.Err == "" && v.Value != nil {
+				text := row.lastValue
 				if s, err := plc.FormatValue(def.Type, v.Value); err == nil {
-					row.lastValue = s
+					text = s
 				} else {
-					row.lastValue = fmt.Sprint(v.Value)
+					text = fmt.Sprint(v.Value)
 				}
+				noteVarValue(row, text, c.Now())
 				row.lastTip = formatTime(v.At)
 			}
 		}
@@ -837,8 +847,35 @@ func (a *App) varValueCell(c *myui.Context, conn *config.VarConnection, def *con
 	if text == "" {
 		text = "—"
 	}
-	myui.Text(c, text).Width(t.Rem(9)).Shrink(0).SingleLine().TruncateMiddle().Tooltip(row.lastTip).
+	cell := myui.Text(c, text).Width(t.Rem(9)).Shrink(0).SingleLine().TruncateMiddle().Tooltip(row.lastTip).
 		TextColor(t.Text).Selectable()
+	// A changed value lights the cell for motionFlash and fades out in a Draw:
+	// frames that only paint, a few hundred milliseconds per change, and nothing
+	// at all once it is done or while the desktop asks for less motion.
+	if row.flashRun > 0 && !c.Preferences().ReduceMotion {
+		cell.Draw(func(p *myui.Painter, r myui.Rect) {
+			age := p.Now().Sub(row.flashAt)
+			if age < 0 || age >= motionFlash {
+				return
+			}
+			k := 1 - float32(age)/float32(motionFlash)
+			p.Fill(r, t.Accent.Alpha(0.16*k), t.Space(0.5))
+			p.AnimationFrame()
+		})
+	}
+}
+
+// noteVarValue records the value about to be shown and reports whether it
+// differs from the one shown before, which starts the one-shot highlight. The
+// first value and a repeated one are not changes.
+func noteVarValue(row *varRowUI, value string, now time.Time) bool {
+	changed := row.lastValue != "" && row.lastValue != value
+	if changed {
+		row.flashRun++
+		row.flashAt = now
+	}
+	row.lastValue = value
+	return changed
 }
 
 // varStatusCell renders the result of the last read/write at the end of the

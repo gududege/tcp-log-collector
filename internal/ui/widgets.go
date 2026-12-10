@@ -14,9 +14,22 @@ import (
 // followOption is the i18n key for the "follow current file" option (an identifier used as the selection value).
 const followOption = Label_Option_FollowCurrentFile
 
-// contentMaxWidth is the maximum width of the main content area (DIP): when the window is wider,
-// the page no longer stretches; the excess is left blank on the right, avoiding cards/forms/inputs stretched into full-screen bars.
+// contentMaxWidth is the maximum width of a form or document page's content (DIP): beyond it
+// the page no longer stretches, leaving the excess blank on the right, so cards, forms and prose
+// do not become full-screen bars. Data pages are not capped: see contentCap.
 const contentMaxWidth float32 = 1280
+
+// contentCap returns the widest a page's content may grow, or 0 for a page that fills the window.
+// Lists and tables gain room with every DIP, so the data pages fill the whole width; forms and
+// prose keep a measure so controls and lines stay readable on a wide screen.
+func contentCap(p Page) float32 {
+	switch p {
+	case PageDashboard, PageLogViewer, PageSQLExplorer:
+		return 0
+	default:
+		return contentMaxWidth
+	}
+}
 
 // MinWindowWidth is the main window's minimum width (DIP), ensuring the four metric cards
 // in the Dashboard's first row always show in four columns, each at least 200 DIP:
@@ -102,7 +115,9 @@ func styleActionButton(c *myui.Context, btn myui.Element) myui.Element {
 			btn.Background(t.SurfaceHover)
 		}
 	}
-	return btn
+	// Hover and press fade into place. The label color does not change, so a
+	// color-only transition never washes the text out mid-fade.
+	return btn.Transition(motionColor)
 }
 
 // matchesAnyTranslation reports whether sel is the display text of key in any language.
@@ -228,7 +243,8 @@ func (a *App) statCard(c *myui.Context, label, value, hint string) {
 	t := c.Theme()
 	card(c, func() {
 		mutedText(c, label).FontSize(t.FontSize - 1).SingleLine()
-		a.dataText(myui.Text(c, value).FontSize(t.FontSize + 9).Bold().SingleLine())
+		a.dataText(myui.Text(c, value).FontSize(t.FontSize + 9).Bold().SingleLine()).
+			ContentTransition(motionRoll)
 		if hint != "" {
 			mutedText(c, hint).FontSize(t.FontSize - 2).SingleLine()
 		}
@@ -247,8 +263,9 @@ func kv(c *myui.Context, label, value string) {
 // emptyState is the shared empty state for pages: icon + description + optional action button.
 func emptyState(c *myui.Context, icon *myui.SVG, text string, actionLabel string, action func()) {
 	t := c.Theme()
-	myui.Column(c).FillWidth().Grow(1).AlignItems(myui.Center).Justify(myui.Center).
-		Gap(t.Space(2)).Padding(t.Space(4)).Children(func() {
+	root := myui.Column(c).FillWidth().Grow(1).AlignItems(myui.Center).Justify(myui.Center).
+		Gap(t.Space(2)).Padding(t.Space(4)).Transition(motionFade)
+	root.Children(func() {
 		myui.Icon(c, icon).Size(32, 32).TextColor(t.TextMuted)
 		mutedText(c, text).FontSize(t.FontSize).TextAlign(myui.Center).Wrap()
 		if action != nil && actionLabel != "" {

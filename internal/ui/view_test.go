@@ -1616,8 +1616,9 @@ func TestLanguageHotSwitch(t *testing.T) {
 	}
 }
 
-// TestLanguageFallbackAndLocalizedShellLabels verifies missing copy, unknown-language fallback, and localized window control labels.
-func TestLanguageFallbackAndLocalizedShellLabels(t *testing.T) {
+// TestLanguageFallbackAndUnknownLocale verifies missing copy, unknown-language
+// fallback, and that the language reaches the shell's localization source.
+func TestLanguageFallbackAndUnknownLocale(t *testing.T) {
 	f := &fakeController{
 		status:   Status{Running: true, DBFile: "logs.db", QueueCap: 1},
 		settings: Settings{Language: "zh"},
@@ -1630,12 +1631,26 @@ func TestLanguageFallbackAndLocalizedShellLabels(t *testing.T) {
 	if got := app.ClosingTitle(); got != "TCP Log Collector (closing...)" {
 		t.Errorf("English closing title = %q", got)
 	}
-	if got := app.ShellLabels().Close; got != "Close window" {
-		t.Errorf("English window close label = %q", got)
+	if app.lang != langEN {
+		t.Errorf("shell locale language = %q, want %q", app.lang, langEN)
 	}
 	app.applyLanguage("unknown-Locale")
 	if got := app.ClosingTitle(); got != "TCP Log Collector (closing...)" {
 		t.Errorf("an unknown language should fall back to the default English, got %q", got)
+	}
+}
+
+// TestMygoLocaleTag verifies the app code to catalog tag mapping: MyGo and
+// Onevra ship Chinese as "zh-Hans", so a bare "zh" must not reach them.
+func TestMygoLocaleTag(t *testing.T) {
+	for code, want := range map[string]string{
+		"zh": "zh-Hans",
+		"en": "en",
+		"":   "",
+	} {
+		if got := mygoLocaleTag(code); got != want {
+			t.Errorf("mygoLocaleTag(%q) = %q, want %q", code, got, want)
+		}
 	}
 }
 

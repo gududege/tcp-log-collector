@@ -101,15 +101,22 @@ func TestParseSQLSelectColumns(t *testing.T) {
 }
 
 func TestParseSQLSelectState(t *testing.T) {
-	all, fields, ok := parseSQLSelectState("*")
-	if !ok || !all || fields != nil {
-		t.Fatalf("parseSQLSelectState(*) = %v,%v,%v", all, fields, ok)
+	all, fields, order, ok := parseSQLSelectState("*")
+	if !ok || !all || fields != nil || order != nil {
+		t.Fatalf("parseSQLSelectState(*) = %v,%v,%v,%v", all, fields, order, ok)
 	}
-	all, fields, ok = parseSQLSelectState(`"id", "object"`)
+	all, fields, order, ok = parseSQLSelectState(`"object", "id"`)
 	if !ok || all || !reflect.DeepEqual(fields, map[string]bool{"id": true, "object": true}) {
-		t.Fatalf("parseSQLSelectState(list) = %v,%v,%v", all, fields, ok)
+		t.Fatalf("parseSQLSelectState(list) = %v,%v,%v,%v", all, fields, order, ok)
 	}
-	if _, _, ok := parseSQLSelectState("count(*)"); ok {
+	// The written order is kept, and repeats collapse to their first place.
+	if want := []string{"object", "id"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("parseSQLSelectState order = %v, want %v", order, want)
+	}
+	if _, _, order, _ := parseSQLSelectState(`"id", "object", "id"`); !reflect.DeepEqual(order, []string{"id", "object"}) {
+		t.Errorf("parseSQLSelectState repeated order = %v, want [id object]", order)
+	}
+	if _, _, _, ok := parseSQLSelectState("count(*)"); ok {
 		t.Fatalf("function expressions should not parse successfully")
 	}
 }

@@ -71,7 +71,8 @@
 │   └── ui/                         # mygo UI：外壳、七个页面、Controller/Backend、SQL 组件
 ├── scripts/
 │   ├── winres/                     # icon.png → rsrc_windows_<arch>.syso
-│   └── checkicon/                  # 校验内嵌图标与根目录 icon.png 一致
+│   ├── checkicon/                  # 校验内嵌图标与根目录 icon.png 一致
+│   └── updatepack/                 # 生成带签名的更新归档与 update-<os>-<arch>.json
 ├── tests/                          # 跨包集成测试（端到端、双 Server + Client）
 ├── docs/                           # 本目录：需求/架构/路线图/协议/agent 指南
 ├── .github/workflows/              # GitHub Actions 自动发布
@@ -148,6 +149,37 @@ Variables 页（UI 线程，500ms 轮询 Statuses 快照）
 
 - 该链路与入库链路完全独立：不经中央队列、不写 SQLite，只服务 Variables 页。
 - OPC UA 浏览为**一次 Browse 请求**下发三个引用类型（引用描述自带名称/节点类，支持续读分页）；类型解析沿超类型链映射到内建类型，结构体/数组给出拒绝原因。
+
+### 3.5 应用内更新链路（Settings → About）
+
+```text
+启动（窗口显示后一次）/ About「检查更新」（UI 线程，当前通道 stable/test）
+  → 后台 goroutine：internal/updatefeed.Feed.Latest
+      → GitHub Releases API（per_page=100）
+      → 过滤 draft；stable 再过滤 prerelease 与版本号含 alpha/beta/nightly
+      → 只保留带本平台 update-<os>-<arch>.json 资产的 Release
+      → 按 published_at（缺失用 created_at）取最新
+  → mygo.Updater.SetSource(该 Release 的签名 manifest)
+  → mygo.Updater.Check(ctx)
+  → 与 mygo.App.Version()（来自 main.go 的 version）比较
+  → 返回最新版本与是否更新 → runUI 回到 UI 线程
+      ├→ 启动检查失败：静默，不弹窗、不显示错误
+      ├→ 启动检查发现新版本：全局弹窗询问是否更新；确认后跳到 About 并开始安装
+      └→ 手动检查：失败或结果都显示在 About
+
+「下载并安装」（确认后，后台 goroutine）
+  → mygo.Updater.Install(ctx, progress)
+      ├→ 通过 Source 下载 tar.gz（或增量包），校验大小与 Ed25519 签名（SHA-256）
+      ├→ 解压到程序目录旁的 .mygo-update-* 暂存目录
+      └→ 替换程序目录中的安装文件，写 .mygo-files；保留 data/ 等非安装文件
+  → 显示「立即重启」→ mygo.App.Relaunch() 退出后启动新版本
+```
+
+- 更新通道保存在 `config.json → update_channel`（默认 `stable`，可选 `test`；旧值 `beta` 归一化为 `test`）；切换后清除上次检查结果，下一次检查使用新通道。
+- 构建时通过 `-X github.com/egoist/mygo.production=1`、`packageUpdateFeed`、`packageUpdateKey` 注入生产标记、默认清单地址与公钥；普通 `go build` 不带这些值，开发构建显示不可自更新。`SetSource` 会用所选 Release 的 manifest 覆盖默认 feed，签名校验仍使用内置公钥。
+- CI 的 `scripts/updatepack` 从 GoReleaser 产物生成签名归档与清单，GoReleaser 本身仍负责三平台构建、UPX、归档与校验和。
+- 不启用 mygo 插件的后台每日检查/更新窗口；只有启动时一次静默检查与 About 页手动检查，不经过 Controller、采集链路或 SQLite。
+- 仅 Windows/Linux 的可写便携目录可自更新；macOS 纯二进制不是 `.app` bundle，`Enabled()` 为假，About 提示手动下载。
 
 ## 4. 核心抽象
 

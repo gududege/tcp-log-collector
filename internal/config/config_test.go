@@ -129,6 +129,46 @@ func TestNormalizeLogViewerMaxRows(t *testing.T) {
 	}
 }
 
+// TestNormalizeUpdateChannel verifies the default, valid values and fallback.
+func TestNormalizeUpdateChannel(t *testing.T) {
+	cfg := Default()
+	cfg.UpdateChannel = ""
+	if warnings := cfg.Normalize(); len(warnings) != 0 {
+		t.Fatalf("empty channel should silently default: %v", warnings)
+	}
+	if cfg.UpdateChannel != DefaultUpdateChannel {
+		t.Fatalf("empty channel = %q, want %q", cfg.UpdateChannel, DefaultUpdateChannel)
+	}
+
+	cfg = Default()
+	cfg.UpdateChannel = "BETA"
+	if warnings := cfg.Normalize(); len(warnings) != 0 {
+		t.Fatalf("valid channel produced warnings: %v", warnings)
+	}
+	if cfg.UpdateChannel != UpdateChannelTest {
+		t.Fatalf("channel = %q, want %q", cfg.UpdateChannel, UpdateChannelTest)
+	}
+
+	cfg = Default()
+	cfg.UpdateChannel = "nightly"
+	if warnings := cfg.Normalize(); len(warnings) == 0 {
+		t.Fatal("invalid channel should produce a fallback warning")
+	}
+	if cfg.UpdateChannel != DefaultUpdateChannel {
+		t.Fatalf("invalid channel = %q, want %q", cfg.UpdateChannel, DefaultUpdateChannel)
+	}
+
+	if got := NormalizeUpdateChannel(" beta "); got != UpdateChannelTest {
+		t.Fatalf("NormalizeUpdateChannel(beta) = %q, want test", got)
+	}
+	if got := NormalizeUpdateChannel(" test "); got != UpdateChannelTest {
+		t.Fatalf("NormalizeUpdateChannel(test) = %q", got)
+	}
+	if got := NormalizeUpdateChannel("other"); got != UpdateChannelStable {
+		t.Fatalf("NormalizeUpdateChannel(other) = %q", got)
+	}
+}
+
 func TestSaveAndLoadRoundTrip(t *testing.T) {
 	path := configPath(t)
 	cfg := Default()

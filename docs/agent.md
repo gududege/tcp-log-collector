@@ -26,12 +26,13 @@ internal/pipeline/      中央队列、批量 Writer、告警
 internal/storage/       SQLite、PRAGMA、轮转、cron、迁移
 internal/rawlog/        原始报文 Hub、格式化、logs_*.log
 internal/plc/           Variables 页 PLC 后端（S7/OPC UA、地址解析、轮询、浏览）
-internal/ui/            UI 外壳、七个页面、Controller/Backend、SQL 组件
-internal/config/        config.json、连接、常用查询、PLC 变量、目录布局
+internal/ui/            UI 外壳、七个页面、Controller/Backend、SQL 组件、更新页
+internal/updatefeed/    Stable/Test 通道筛选 GitHub Release、提供签名 manifest 源
+internal/config/        config.json、连接、常用查询、PLC 变量、更新通道、目录布局
 internal/i18n/          语言包注册表与校验
 tests/                  跨包端到端测试
 docs/                   需求/架构/路线图/协议/本指南
-scripts/                Windows 图标资源生成与校验
+scripts/                Windows 图标资源生成与校验、更新归档/清单签名（updatepack）
 ```
 
 ## 2. 构建、运行、测试
@@ -78,9 +79,15 @@ goreleaser build --snapshot --clean
 goreleaser release --snapshot --clean
 ```
 
-应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.4`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
+应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.5`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
 
 CI 发布由 `.github/workflows/release.yml` 完成：推送到 `main` 后读取 `main.go` 的 `version`；若 GitHub Releases 已有 `v<version>` 则跳过，否则创建标签并运行 `goreleaser release --clean`，上传三平台归档与 `checksums.txt`。工作流使用最新主版本的官方 Action（Node 24 运行时），并安装最新 Node.js。
+
+应用内更新使用 mygo 内建的 `mygo.Updater`。GoReleaser 的 build `ldflags` 通过 `-X github.com/egoist/mygo.production=1`、`packageUpdateFeed`、`packageUpdateKey` 注入生产标记、默认平台清单地址与公钥；清单与签名归档由 `go run ./scripts/updatepack` 从 `dist/` 二进制生成，再由工作流 `gh release upload` 上传。所需 GitHub Actions secrets：`MYGO_UPDATE_PUBLIC_KEY`（公钥，链接进二进制）与 `MYGO_UPDATER_PRIVATE_KEY`（私钥，仅 CI 使用）。用 `go run github.com/egoist/mygo/cmd/mygo@v0.11.1 keygen` 生成，私钥必须备份；丢失后已安装客户端无法自动更新。不要改 `-X main.version`。
+
+`internal/updatefeed` 负责选择要提供的 Release：读取 GitHub Releases API，按 `config.json → update_channel`（`stable` 默认/`test`，旧值 `beta` 归一化为 `test`）过滤，Stable 跳过 prerelease 与版本号含 `alpha`/`beta`/`nightly` 的 Release，Test 接受所有非 draft；只保留带本平台 `update-<os>-<arch>.json` 资产的 Release，按 `published_at`（缺失用 `created_at`）取最新，再通过 `mygo.Updater.SetSource` 把该 Release 的签名 manifest 交给 mygo 校验与安装。默认 feed 只用于满足 `Enabled()` 的构建期配置。
+
+窗口显示后 `main.go` 调用一次 `uiApp.AutoCheckForUpdates()`：失败静默；发现新版本时在任意页面弹窗询问，确认后跳到 Settings → About 并开始安装。About 页的「检查更新」可手动再查，失败会显示错误。不要在这里加后台每日轮询。
 
 本地快照产物在 `dist/`：
 
@@ -290,6 +297,7 @@ go vet ./...
 | Variables/PLC 行为 | `docs/requirements.md` §4.12 + `docs/architecture.md` §3.4/§5.11 |
 | 构建/测试/工程约定 | 本文件 + `README.md` |
 | 版本来源/About 页 | `docs/requirements.md` + `docs/architecture.md` + 本文件 |
+| 更新检查/签名密钥/更新资产 | `README.md` + `docs/requirements.md` §4.7.3 + `docs/architecture.md` §3.5 + 本文件 |
 | 发布流程/Release 资产 | `README.md` + `docs/architecture.md` + `docs/roadmap.md` + 本文件 |
 
 README 只保留概览、快速开始、数据目录与文档入口；详细内容放 `docs/`。
@@ -307,5 +315,6 @@ README 只保留概览、快速开始、数据目录与文档入口；详细内�
 - [ ] 非 UI 代码（注释、错误、日志、CLI）没有新增中文；可用 `rg -n '[\\p{Han}]' -g '*.go' -g '!internal/ui/**' -g '!internal/i18n/**' -g '!internal/protocols/docs/**'` 检查。
 - [ ] 改版本号只改 `main.go` 的 `version`；`.goreleaser.yaml` 没有 `-X main.version` 覆盖（`go test .` 会检查）。
 - [ ] 发布新版本时已递增 `main.go` 的 `version`；同名 `v<version>` Release 已存在时工作流会跳过。
+- [ ] 发布前已配置 `MYGO_UPDATE_PUBLIC_KEY` 与 `MYGO_UPDATER_PRIVATE_KEY`，且私钥已备份；`scripts/updatepack` 产出的清单签名可验证。
 - [ ] 文档已同步（协议/需求/架构/路线图/README）。
 - [ ] 如改动图标：根目录 `icon.png` 与 `internal/ui/assets/app-icon.png` 一致，并重新生成 `.syso`。

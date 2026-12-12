@@ -18,7 +18,7 @@
 - **协议插件**：编译期注册、按连接选择；内置 `Protocol_CSV_ASCII`（长度前缀 + 逗号分隔，逐字节重同步，协议错误不关闭连接）；新增协议只需增加协议包与注册。
 - **可靠写入**：所有连接共用一个中央队列（默认 10000，满即阻塞形成背压）；唯一 Writer 按协议分组、每批 500 条或 500ms 提交；失败最多 3 次后整组丢弃并产生待确认告警。
 - **数据库轮转**：每个库文件是独立完整数据库；按 cron（默认每月 1 号 0:00）或主库 + WAL 大小轮转；启动自动打开最新文件并批量迁移历史库。
-- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；轻量原生动效（页面/标签交叉淡入、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
+- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；轻量原生动效（页面/标签交叉淡入、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接，并可检查、下载并安装带签名的更新。
 - **PLC 变量调试**：Variables 页通过 S7（gos7）与 OPC UA（gopcua）连接 PLC，读/写内部变量——地址实时校验、按秒轮询或手动读写、写入回读；OPC UA 支持地址空间浏览与类型识别（UDT 展开选成员）。独立于采集链路：永不自动连接、不经队列、不写库。
 - **SQL 工作台**：字段多选与拖动排序（列顺序即 SELECT 顺序，与编辑器双向同步）、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；结果表是 Excel 风格：`#` 全局行号列（宽度随本页最大行号位数自动）、表头显示主键图标与列类型、点列头选中整列（Shift 连续扩选）、拖动列即重排 SELECT、可冻结前若干列；列宽按整条表头（图标+列名+类型+菜单按钮）测量，默认宽度即最小宽度（不小于 80 DIP），标题永不被裁，拖列边界（表头竖线）即改宽度，全选表格后双击任一数据列分隔线按本页数据整表自适应；表头/单元格/行号右键菜单支持隐藏列、冻结、排序、按单元格值筛选，以及按格式复制/导出单元格、整行、整列、框选区域或整页（均带表头）；始终使用只读连接。
 - **原始报文旁路**：每次 socket Read 与连接事件进入内存 Hub，可在 Log Viewer 查看；可选写入与库文件同规则轮转的 `logs_*.log`。
@@ -58,7 +58,7 @@ go build -o bin\simclient.exe .\cmd\simclient
 goreleaser build --snapshot --clean
 ```
 
-应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.4`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
+应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.5`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
 
 `goreleaser build --snapshot` 的产物位于 `dist/`：`windows-amd64_windows_amd64_v1/tcp-log-collector.exe`、`linux-amd64_linux_amd64_v1/tcp-log-collector`、`darwin-arm64_darwin_arm64_v8.0/tcp-log-collector`。CI 发布时 `goreleaser release` 还会生成平台归档与校验和并上传到 GitHub Release。
 
@@ -69,7 +69,26 @@ goreleaser build --snapshot --clean
 - 若 GitHub Releases 中已存在 `v<version>`，工作流直接结束；
 - 否则创建 `v<version>` 标签，运行 `goreleaser release --clean`，构建三平台产物并发布 Release。
 
-发布产物：Windows `.zip`、Linux / macOS `.tar.gz`、`checksums.txt`。发布新版本只需修改 `main.go` 的 `version` 并推送。工作流使用最新主版本的官方 Action（Node 24 运行时），并安装最新 Node.js。
+发布产物：Windows `.zip`、Linux / macOS `.tar.gz`、`checksums.txt`，以及应用内更新使用的 `tcp-log-collector-update-<version>-<os>-<arch>.tar.gz` 与 `update-<os>-<arch>.json`。发布新版本只需修改 `main.go` 的 `version` 并推送。工作流使用最新主版本的官方 Action（Node 24 运行时），并安装最新 Node.js。
+
+### 应用内更新（签名）
+
+Settings → About 的「更新」区可检查 GitHub Releases，并下载安装带签名的更新：
+
+- 使用 mygo 内建的 `mygo.Updater`：下载归档 → 校验 Ed25519 签名（对归档 SHA-256）→ 在程序目录旁暂存并替换文件 → 可选立即重启。`data/` 等非安装文件会保留；程序目录不可写时该构建不可自更新。
+- `scripts/updatepack` 在 CI 中根据 GoReleaser 产出的二进制生成签名归档与 `update-<os>-<arch>.json` 清单；它不改变 `main.go` 的版本来源，也不替换 GoReleaser/UPX。
+- 更新通道（`update_channel`）：About 中可选 **Stable**（默认）或 **Test**。Stable 跳过 GitHub 标记为 prerelease 的 Release，以及版本号（tag）含 `alpha` / `beta` / `nightly` 的 Release；Test 接受所有非 draft 的 Release。检查时先按 `published_at`（缺失时用 `created_at`）取筛选后最新的、带本平台 manifest 的 Release，再用其签名 manifest 的版本与当前版本比较。
+- **启动时自动检查一次**：网络等失败静默忽略；当前通道发现新版本时弹窗询问是否更新，确认后跳到 Settings → About 并开始下载安装，取消则保留在 About 中稍后处理。About 的「检查更新」仍可手动再查。
+- 仅支持 Windows / Linux 的可写便携目录；macOS 产物是纯二进制（不是 `.app` bundle），About 会提示从仓库手动下载。
+- 首次带更新能力的版本发布后，旧版本用户需要手动更新一次；之后的版本可在应用内升级。
+
+一次性密钥配置（发布前必须完成）：
+
+1. 生成密钥：`go run github.com/egoist/mygo/cmd/mygo@v0.11.1 keygen`；私钥 `mygo-update.key`、公钥 `mygo-update.pub`。
+2. 在 GitHub 仓库的 Actions secrets 中添加 `MYGO_UPDATER_PRIVATE_KEY`（私钥内容）与 `MYGO_UPDATE_PUBLIC_KEY`（公钥内容）。
+3. **备份私钥**。已安装客户端只接受该私钥签名的更新；私钥丢失后无法再自动更新，只能手动分发新版本。
+
+GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.goreleaser.yaml`）；普通 `go build` 不带这些值，因此开发构建在 About 中显示“不可自更新”。
 
 ### 命令行参数
 
@@ -98,6 +117,8 @@ goreleaser build --snapshot --clean
 
 安装到 `Program Files` 等不可写位置时请改用便携部署。旧版本 `%AppData%\tcp-log-collector` 下的数据不会被读取或删除，需要时请手工搬运。
 
+应用内更新还会在程序目录（不在 `data` 下）写入 `<程序目录>\.mygo-files`（当前版本安装的文件清单），并在更新期间使用临时目录 `.mygo-update-*`。`data\` 不会被更新替换；程序目录必须可写，否则 About 会显示该构建不可自更新。
+
 ## 配置
 
 `data\config.json` 同时保存设置、外观/显示偏好、连接列表、常用查询与 PLC 变量配置，任何界面修改都会原子写回。主要默认值：
@@ -113,6 +134,7 @@ goreleaser build --snapshot --clean
 | `sql_explorer.timeout_seconds` / `max_rows` | 30 / 10000 | SQL 超时与最大返回行数 |
 | `log_viewer.max_rows` | 500 | Log Viewer 列表与内存保留行数（50–5000） |
 | `language` | `en` | 界面语言（内置 `en` / `zh`；已保存的值优先） |
+| `update_channel` | `stable` | 更新通道：`stable`（跳过 alpha/beta/nightly 与 prerelease）/ `test`（全部包含） |
 
 界面语言默认英文；已有 `config.json` 中显式保存的 `language` 会保留，可在 Settings 中切换。连接配置位于 `connections.items[]`，`source` 格式为 `connection_name@remote_ip:remote_port`；PLC 变量配置位于 `variables` 段（tabs → connections → variables，含 S7/OPC UA 连接参数与密码），详见 [需求说明 §4.12](docs/requirements.md#412-variablesplc-变量调试)。完整字段、约束与配置说明见 [需求说明](docs/requirements.md#48-配置与数据目录)。
 

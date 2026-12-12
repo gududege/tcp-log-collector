@@ -66,6 +66,8 @@ type fakeController struct {
 	deletedID   string
 
 	language           string
+	savedUpdateChannel string
+	updateChannelErr   error
 	autostartSupported bool
 	autostart          bool
 	autostartSet       *bool
@@ -245,6 +247,17 @@ func (f *fakeController) SetLanguage(language string) error {
 	defer f.mu.Unlock()
 	f.language = language
 	f.settings.Language = language
+	return nil
+}
+
+func (f *fakeController) SetUpdateChannel(channel string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateChannelErr != nil {
+		return f.updateChannelErr
+	}
+	f.savedUpdateChannel = channel
+	f.settings.UpdateChannel = channel
 	return nil
 }
 

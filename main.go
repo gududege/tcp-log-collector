@@ -23,7 +23,7 @@ import (
 // version is the application version and the single source of truth.
 // Change it here only; local builds and GoReleaser builds must both use this
 // value. Build configuration must not override it via linker -X flags.
-var version = "0.0.4"
+var version = "0.0.5"
 
 func main() {
 	if err := run(); err != nil {
@@ -41,6 +41,10 @@ func run() error {
 		headless   = flag.Bool("headless", false, "run the collector without the UI")
 	)
 	flag.Parse()
+
+	// MyGo's updater compares the published manifest with App.Version(), so
+	// keep it on the same single source of truth as the UI and release tag.
+	mygo.App.SetVersion(version)
 
 	a, err := app.New(app.Options{
 		ListenAddr: *listenAddr,
@@ -70,7 +74,20 @@ func run() error {
 // runUI starts the native UI (Onevra sidebar shell and theme) and binds the
 // background lifecycle to the window.
 func runUI(a *app.App) error {
-	uiApp := ui.New(ui.NewController(a), ui.Options{Logger: a.Logger(), Version: version})
+	// shuttingDown is set before the window may close: by the close handler
+	// during a normal close, and by Restart before MyGo's Relaunch. Either
+	// way the first close is allowed to destroy the window, and OnQuit runs
+	// the graceful collector shutdown before the process (or the relaunch)
+	// continues.
+	var shuttingDown atomic.Bool
+	uiApp := ui.New(ui.NewController(a), ui.Options{
+		Logger:  a.Logger(),
+		Version: version,
+		Restart: func() {
+			shuttingDown.Store(true)
+			mygo.App.Relaunch()
+		},
+	})
 
 	// Apply the startup appearance (including native chrome) before the window
 	// exists; the Settings page can switch it again at runtime.
@@ -112,11 +129,10 @@ func runUI(a *app.App) error {
 			uiApp.SetStartError(err)
 		}
 
-		var shuttingDown atomic.Bool
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if shuttingDown.Load() {
-				// Second Close after shutdown completed: allow the default
-				// behavior and destroy the window.
+				// A normal close started the shutdown already, or Restart
+				// armed Relaunch: let the window close so the quit can finish.
 				return
 			}
 			// Graceful shutdown drains the queue, commits the last batches, and
@@ -132,6 +148,9 @@ func runUI(a *app.App) error {
 			}()
 		})
 		win.Show()
+		// One silent startup check; a newer version in the configured channel
+		// asks the user whether to install it.
+		uiApp.AutoCheckForUpdates()
 	})
 
 	return mygo.App.Run()

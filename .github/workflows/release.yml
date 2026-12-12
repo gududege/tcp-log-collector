@@ -22,6 +22,11 @@ jobs:
     env:
       CGO_ENABLED: "0"
       UPX_VERSION: "5.3.0"
+      # MyGo update signing: the public key is linked into the binary, the
+      # private key signs the archives and manifests. Both are required for a
+      # release; without them installed apps cannot update.
+      MYGO_UPDATE_PUBLIC_KEY: ${{ secrets.MYGO_UPDATE_PUBLIC_KEY }}
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -58,6 +63,23 @@ jobs:
             echo "exists=false" >> "${GITHUB_OUTPUT}"
             echo "Release ${tag} does not exist; building and publishing."
           fi
+
+      - name: Check update signing keys
+        if: steps.check.outputs.exists == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${MYGO_UPDATE_PUBLIC_KEY:-}" ]; then
+            echo "::error::MYGO_UPDATE_PUBLIC_KEY is not configured; run 'go run github.com/egoist/mygo/cmd/mygo@v0.11.1 keygen' and add the public key as a repository secret"
+            exit 1
+          fi
+          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            echo "::error::MYGO_UPDATER_PRIVATE_KEY is not configured; add the private key as a repository secret"
+            exit 1
+          fi
+          # ldflags cannot carry a trailing newline.
+          public_key="$(printf '%s' "${MYGO_UPDATE_PUBLIC_KEY}" | tr -d '\r\n')"
+          echo "MYGO_UPDATE_PUBLIC_KEY=${public_key}" >> "${GITHUB_ENV}"
 
       - name: Set up Go
         if: steps.check.outputs.exists == 'false'
@@ -110,3 +132,31 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # GoReleaser publishes the normal archives and checksums. These steps add
+      # the signed archives and update-<target>.json manifests that
+      # mygo.Updater reads. macOS is left out: a plain binary cannot replace
+      # itself, so About shows updates as unavailable there.
+      - name: Build signed update manifests
+        if: steps.check.outputs.exists == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          go run ./scripts/updatepack \
+            -version "${VERSION}" -tag "${TAG}" -out dist/updates \
+            -public-key "${MYGO_UPDATE_PUBLIC_KEY}" \
+            -target "windows/amd64=dist/windows-amd64_windows_amd64_v1/tcp-log-collector.exe" \
+            -target "linux/amd64=dist/linux-amd64_linux_amd64_v1/tcp-log-collector"
+
+      - name: Upload signed update manifests
+        if: steps.check.outputs.exists == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "${TAG}" dist/updates/* --clobber

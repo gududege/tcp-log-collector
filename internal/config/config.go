@@ -42,6 +42,11 @@ const (
 	MaxUILineHeight = 2.0
 	// DefaultUIAppearance is the default light appearance.
 	DefaultUIAppearance = "light"
+	// UpdateChannel selects which releases Settings → About offers: stable
+	// skips prereleases and test version numbers; test accepts them.
+	UpdateChannelStable  = "stable"
+	UpdateChannelTest    = "test"
+	DefaultUpdateChannel = UpdateChannelStable
 	// Display-only settings: UI density, zebra rows, table view, tabular numbers and status bar mode.
 	DefaultUIDensity        = "standard"
 	DefaultUIZebraRows      = true
@@ -120,6 +125,9 @@ type App struct {
 	// Language is the UI language code; valid values are defined by the locale
 	// registry in internal/i18n.
 	Language string `json:"language"`
+	// UpdateChannel is the update channel shown in Settings → About: "stable"
+	// or "test".
+	UpdateChannel string `json:"update_channel"`
 	// ThemeColor is a built-in theme color ID (empty means the Onevra default accent color).
 	ThemeColor string `json:"theme_color"`
 	// UIFont is the UI font family (empty means the system default font).
@@ -174,13 +182,14 @@ func Default() App {
 		LogViewer: LogViewer{
 			MaxRows: DefaultLogViewerMaxRows,
 		},
-		Language:     DefaultLanguage,
-		ThemeColor:   DefaultThemeColor,
-		UIFont:       DefaultUIFont,
-		UIFontSize:   DefaultUIFontSize,
-		UIFontWeight: DefaultUIFontWeight,
-		UILineHeight: DefaultUILineHeight,
-		UIAppearance: DefaultUIAppearance,
+		Language:      DefaultLanguage,
+		UpdateChannel: DefaultUpdateChannel,
+		ThemeColor:    DefaultThemeColor,
+		UIFont:        DefaultUIFont,
+		UIFontSize:    DefaultUIFontSize,
+		UIFontWeight:  DefaultUIFontWeight,
+		UILineHeight:  DefaultUILineHeight,
+		UIAppearance:  DefaultUIAppearance,
 
 		UIDensity:        DefaultUIDensity,
 		UIZebraRows:      DefaultUIZebraRows,
@@ -214,6 +223,17 @@ func (a App) Clone() App {
 // unknown values fall back to the default language.
 func NormalizeLanguage(s string) string {
 	return i18n.Normalize(s)
+}
+
+// NormalizeUpdateChannel returns the stable or test update channel; unknown
+// values fall back to stable. "beta" is the old name of the test channel.
+func NormalizeUpdateChannel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case UpdateChannelTest, "beta":
+		return UpdateChannelTest
+	default:
+		return UpdateChannelStable
+	}
 }
 
 // ValidUIFontWeight reports whether the weight is valid: 0 means follow the
@@ -399,6 +419,18 @@ func (a *App) Normalize() []string {
 	} else {
 		warnings = append(warnings, fmt.Sprintf("language=%q is invalid, fell back to %q", a.Language, DefaultLanguage))
 		a.Language = DefaultLanguage
+	}
+
+	switch strings.ToLower(strings.TrimSpace(a.UpdateChannel)) {
+	case UpdateChannelStable:
+		a.UpdateChannel = UpdateChannelStable
+	case UpdateChannelTest, "beta":
+		a.UpdateChannel = UpdateChannelTest
+	default:
+		if strings.TrimSpace(a.UpdateChannel) != "" {
+			warnings = append(warnings, fmt.Sprintf("update_channel=%q is invalid, fell back to %q", a.UpdateChannel, DefaultUpdateChannel))
+		}
+		a.UpdateChannel = DefaultUpdateChannel
 	}
 
 	if a.Log.Level == "" {

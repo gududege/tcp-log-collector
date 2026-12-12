@@ -50,6 +50,12 @@ const RepositoryURL = "https://github.com/gududege/tcp-log-collector"
 type Options struct {
 	Logger  *slog.Logger
 	Version string
+	// Updater is the update backend; nil uses the MyGo updater.
+	Updater Updater
+	// Restart quits the app and starts the installed version. main wires it
+	// to MyGo's Relaunch after arming the graceful shutdown; nil disables the
+	// About page's restart button.
+	Restart func()
 }
 
 // App is the state container and view builder for the native UI.
@@ -58,6 +64,8 @@ type App struct {
 	ctrl    Controller
 	logger  *slog.Logger
 	version string
+	updater Updater
+	restart func()
 
 	win      *mygo.Window
 	updateFn func(func())
@@ -77,6 +85,7 @@ type App struct {
 	proto protocolsState
 	vars  variablesState
 	set   settingsState
+	upd   updateState
 
 	appear  appearance
 	iconSet bool // whether the window icon has been set (avoids repeated calls every frame)
@@ -115,10 +124,16 @@ func New(ctrl Controller, opts ...Options) *App {
 	if errs := i18n.ValidationErrors(); len(errs) > 0 {
 		logger.Warn("UI locale validation found issues", "issues", strings.Join(errs, "; "))
 	}
+	updater := o.Updater
+	if updater == nil {
+		updater = newMygoUpdater()
+	}
 	return &App{
 		ctrl:    ctrl,
 		logger:  logger,
 		version: version,
+		updater: updater,
+		restart: o.Restart,
 		// Window control labels and the closing title need the current
 		// language before the first frame.
 		lang: lang(i18n.Normalize(ctrl.Settings().Language)),
@@ -276,6 +291,7 @@ func (a *App) View(c *myui.Context) {
 		})
 	}))
 	a.flushToast(c)
+	a.updatePrompt(c)
 }
 
 // SidebarRegion builds the sidebar navigation (the Left region of the Onevra Shell).
@@ -425,6 +441,7 @@ func (a *App) ContentRegion(c *myui.Context) {
 			a.StatusBar(c)
 		}))
 	a.flushToast(c)
+	a.updatePrompt(c)
 }
 
 // setToast buffers a notification that the next view build turns into a Toast (for operations completed in the background).

@@ -34,6 +34,7 @@
 - 原始 TCP 报文旁路展示与可选的 `logs_*.log` 原始报文日志。
 - 配置、连接、常用查询合并为单一 `config.json`，原子写回。
 - 界面多语言、主题色、明暗外观、字体与显示偏好。
+- 应用内检查、下载并安装签名更新（Windows/Linux 可写便携目录；macOS 纯二进制不支持）。
 - 单实例保护、开机自启（Windows 当前用户）、三平台构建。
 
 ### 2.2 非目标（当前版本）
@@ -73,7 +74,7 @@
 - UI 线程不得执行阻塞网络操作或耗时 SQL；后台结果通过 `window.Update` 回到 UI 线程。
 - 所有数据库写入（含轮转）只能由 Writer goroutine 执行。
 - **只有 UI 文案本地化**：界面文案通过 `internal/i18n` 提供中文 / English（默认 English）；CLI help、日志、错误消息、代码注释、脚本输出统一使用英文。
-- **版本号单一来源**：应用版本固定写在 `main.go` 的 `version`（当前 `0.0.4`）；GoReleaser、快照构建与手工构建都不得用 `-X main.version` 覆盖。发布标签 `v<version>` 由 GitHub Actions 从该值派生。
+- **版本号单一来源**：应用版本固定写在 `main.go` 的 `version`（当前 `0.0.5`）；GoReleaser、快照构建与手工构建都不得用 `-X main.version` 覆盖。发布标签 `v<version>` 由 GitHub Actions 从该值派生。
 
 ## 4. 功能需求
 
@@ -332,12 +333,24 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - 字体族、字号、字重（默认/400/500/600/700）、行高倍数（1.0–2.0）热切换。
 - 密度、斑马纹、表格视图、等宽数字、状态栏模式为纯显示偏好，即时生效。
 
-#### 4.7.3 版本与 About
+#### 4.7.3 版本、About 与应用内更新
 
-- `main.go` 定义包级变量 `version`（当前 `0.0.4`），是所有构建方式的唯一版本来源；本地 `go build`、GoReleaser 快照与 CI 标签构建都直接使用该值，构建配置不得覆盖。
-- Settings → About 只读展示 `TCP Log Collector`、当前版本与仓库链接 <https://github.com/gududege/tcp-log-collector>；点击链接用系统默认浏览器打开。
-- GitHub Actions `.github/workflows/release.yml` 在 push `main` 后检查 `v<version>` Release；不存在则创建标签、运行 `goreleaser release --clean` 并发布三平台归档与校验和；已存在则跳过。
-- 版本号不参与配置持久化，也不改变任何采集/存储行为。
+- `main.go` 定义包级变量 `version`（当前 `0.0.5`），是所有构建方式的唯一版本来源；本地 `go build`、GoReleaser 快照与 CI 标签构建都直接使用该值，构建配置不得覆盖。启动 UI 前调用 `mygo.App.SetVersion(version)`，供更新器比较版本。
+- Settings → About 展示 `TCP Log Collector`、当前版本与仓库链接 <https://github.com/gududege/tcp-log-collector>；点击链接用系统默认浏览器打开。
+- About 的「更新」区提供 **Stable**（默认）/ **Test** 更新通道，选择持久化到 `config.json → update_channel`（旧值 `beta` 归一化为 `test`）：
+  - Stable：跳过 draft、GitHub 标记为 prerelease 的 Release，以及版本号（tag）含 `alpha` / `beta` / `nightly` 的 Release；
+  - Test：接受所有非 draft Release（含 alpha/beta/nightly/prerelease）；筛选后按 `published_at`（缺失时用 `created_at`）取最新的、带本平台 `update-<os>-<arch>.json` 资产的 Release，再与其签名 manifest 的版本和当前版本比较。
+- **启动时自动检查一次**：失败（网络、GitHub 限流等）静默忽略，不显示错误也不弹窗；当前通道发现新版本时弹窗询问是否更新，确认后跳到 Settings → About 并开始下载安装，取消则保留更新信息供 About 稍后处理。
+- About 的「更新」区可手动检查应用内更新：
+  - 点击「检查更新」按当前通道筛选 Release、取按时间最新的、带本平台 manifest 的 Release，再与其签名 manifest 的版本和当前版本比较；「最新版本」显示该 Release 的版本（即使当前已是最新）；手动检查失败显示可读错误；
+  - 发现新版本后点击「下载并安装」，由 `mygo.Updater.Install` 下载归档、校验 Ed25519 签名（对归档 SHA-256）、在程序目录旁暂存并替换文件；`data/` 等非安装文件保留；
+  - 安装后显示「立即重启」，由 `mygo.App.Relaunch` 在退出后启动新版本；不重启则下次启动生效；
+  - 安装失败、检查失败、断网均显示可读错误；不可自更新时（开发构建、程序目录不可写、macOS 纯二进制）显示说明并保留仓库链接。
+- 更新由 mygo 内建更新器负责，签名清单与归档由 CI 的 `scripts/updatepack` 生成；公钥通过 `-X` 链接进二进制，私钥只存在于 CI Secret。私钥丢失后已安装客户端无法再自动更新，必须备份。
+- 仅支持可写便携目录下的 Windows/Linux 构建；macOS 产物是纯二进制而非 `.app` bundle，不能自更新。首个带更新能力的版本之前的用户需手动更新一次。
+- 不启用 mygo 插件的后台每日检查与更新窗口，不新增 `updater.json`；启动时只做一次静默自动检查，之后由 About 页按钮手动检查。
+- GitHub Actions `.github/workflows/release.yml` 在 push `main` 后检查 `v<version>` Release；不存在则创建标签、运行 `goreleaser release --clean`，再生成并上传签名更新归档/清单；已存在则跳过。缺少更新签名密钥时工作流明确失败。
+- 版本号不参与配置持久化，也不改变任何采集/存储行为；更新链路不经过 Controller、中央队列或 SQLite。
 
 #### 4.7.4 UI 线程约束
 
@@ -362,6 +375,8 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 
 > 程序安装在 `Program Files` 等不可写位置时，请使用便携部署；`data` 目录随可执行文件。
 
+应用内更新还会在程序目录（不在 `data` 下）写入 `.mygo-files`（当前版本安装的文件清单）与更新期间的 `.mygo-update-*` 临时目录；`data` 不参与更新替换。程序目录必须可写，否则 `mygo.Updater.Enabled()` 为假，About 显示不可自更新。
+
 旧版本位于 `%AppData%\tcp-log-collector` 的 `app.json` / `connections.json` / `queries.db` 与旧 `data` 目录不会被读取，也不会被删除。
 
 #### 4.8.2 config.json
@@ -370,6 +385,7 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - 所有写入共用一个加锁入口（`saveMu`），避免设置、连接、查询互相覆盖。
 - `version` 当前为 2；低于 2 时启动补齐 v2 新增显示字段并回写升级。
 - 非法/零值配置回退默认值并记录告警；启动时统一回写一次修正结果。
+- `update_channel` 保存更新通道：`stable`（默认）或 `test`；大小写/空白归一化，旧值 `beta` 归一化为 `test`，非法值回退 `stable`。
 - `saved_queries` 名称去首尾空白、≤100 字符、大小写不敏感唯一；SQL 不能为空；重复保存返回错误且不覆盖。
 - 配置加载后先校验再落盘，非法配置（含首次种子）不持久化，避免每次启动重复失败。
 - `variables` 段保存 Variables 页的 PLC 变量配置（`tabs → connections → variables`，含 OPC UA 认证信息，密码为明文存储的既定决策）；结构、校验与唯一性规则见 §4.12。启动只加载定义、不自动连接。
@@ -515,7 +531,8 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 | 优雅关闭与看门狗 | 已实现 | `app.shutdownOnce` |
 | Dashboard / Connections / Log Viewer / SQL Explorer / Settings | 已实现 | mygo 原生 UI |
 | Protocols 协议说明页 | 已实现 | 内嵌中英文 Markdown |
-| Settings → About（版本 + 仓库链接） | 已实现 | 版本来自 `main.go` 的 `version` |
+| Settings → About（版本 + 仓库链接 + 签名更新） | 已实现 | 版本来自 `main.go` 的 `version`；`mygo.Updater` + `internal/ui/update.go` |
+| 应用内检查/下载/安装更新 | 已实现 | Stable/Test 通道、启动一次自动检查、按发布时间筛选最新 Release；`internal/updatefeed` + 签名清单；Windows/Linux 可写便携目录 |
 | GitHub Actions 自动发布 | 已实现 | `.github/workflows/release.yml`，按 `main.go` 版本门控 |
 | 界面中英文（默认 English）、主题色、明暗、字体/字号/字重/行高、密度等 | 已实现 | 热切换 |
 | 开机自启（Windows） | 已实现 | 其他平台不支持 |
@@ -538,7 +555,8 @@ UI 基于 mygo + Onevra 侧边栏窗口外壳，侧边栏与标题行同色，�
 - **Config**：单文件默认值/回退/往返、固定目录、连接与查询唯一性校验、种子连接、ID 生成。
 - **Rawlog**：批量刷新、时间格式、DAT/MSG 格式、环形裁剪、ASCII/HEX、日志文件命名与轮转。
 - **PLC**：S7 地址解析矩阵（区域/宽度/位号/DB 号与类型匹配）、值解析与格式化往返（bool/十六进制回绕/数字分隔符）、连接状态翻转与恢复（错误停轮询、重连恢复）、生命周期与读写失败日志、`isConnErr` 分类；OPC UA 浏览与类型解析 e2e（需 `PLC_E2E=1` 并启动 gopcua node_server 演示）。
-- **UI**：无窗口 Tester 渲染七个页面、告警确认、HEX 折叠、来源过滤、暂停冻结滚动、Write to log、SQL 结果、设置保存、About 版本与仓库链接、连接操作、中英文热切换、导航、Stop 幂等；Variables 页交互（tab 增删改名、连接创建/查重/改名/删除、变量增删改、删除防抖、保存阻塞与切页 flush、浏览弹窗选择回填）。
+- **UI**：无窗口 Tester 渲染七个页面、告警确认、HEX 折叠、来源过滤、暂停冻结滚动、Write to log、SQL 结果、设置保存、About 版本与仓库链接、连接操作、中英文热切换、导航、Stop 幂等；Variables 页交互（tab 增删改名、连接创建/查重/改名/删除、变量增删改、删除防抖、保存阻塞与切页 flush、浏览弹窗选择回填）；About 更新流程（不可自更新、已是最新、发现新版本、进度、安装失败、重启、Stable/Test 通道切换与持久化失败、启动自动检查的弹窗/静默失败）。
+- **Updatepack**：签名归档与 manifest 生成（Ed25519 验签、URL/大小、tar 内容与权限、错误路径）。
 - **I18n**：语言包键集合与格式占位符校验。
 
 ### 7.2 集成测试

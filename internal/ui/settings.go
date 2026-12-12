@@ -516,6 +516,7 @@ func (a *App) settingsAboutView(c *myui.Context) {
 			})
 		})
 	})
+	a.settingsUpdateView(c)
 }
 
 // appearanceIndex maps an appearance mode to a Segmented index.
@@ -582,6 +583,8 @@ func (a *App) loadSettings() {
 	s.sqlMaxRows = strconv.Itoa(v.SQLMaxRows)
 	s.logViewerRows = strconv.Itoa(v.LogViewerRows)
 	s.languageIdx = languageIndex(v.Language)
+	a.upd.channelIdx = updateChannelIndex(v.UpdateChannel)
+	a.upd.channelLoaded = true
 	a.loadUIPreferences(v.UI)
 	s.fieldErr = map[string]string{}
 	s.msg = ""
@@ -926,6 +929,7 @@ func (a *App) saveSettings() {
 		SQLMaxRows:        maxRows,
 		LogViewerRows:     logRows,
 		Language:          languageCode(s.languageIdx),
+		UpdateChannel:     updateChannelValue(a.upd.channelIdx),
 		UI:                a.currentUIPreferences(),
 	}
 	if err := a.ctrl.SaveSettings(settings); err != nil {

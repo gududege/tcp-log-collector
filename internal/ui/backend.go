@@ -826,6 +826,7 @@ func (b *Backend) Settings() Settings {
 		SQLMaxRows:        cfg.SQLExplorer.MaxRows,
 		LogViewerRows:     cfg.LogViewer.MaxRows,
 		Language:          cfg.Language,
+		UpdateChannel:     config.NormalizeUpdateChannel(cfg.UpdateChannel),
 		UI: UIPreferences{
 			ThemeColor:     cfg.ThemeColor,
 			Font:           cfg.UIFont,
@@ -845,6 +846,14 @@ func (b *Backend) Settings() Settings {
 // SetLanguage persists the UI language (the UI applies the hot-swap immediately).
 func (b *Backend) SetLanguage(language string) error {
 	return b.app.SetLanguage(language)
+}
+
+// SetUpdateChannel persists the update channel selected in Settings → About.
+func (b *Backend) SetUpdateChannel(channel string) error {
+	channel = config.NormalizeUpdateChannel(channel)
+	return b.app.UpdateConfig(func(cfg *config.App) {
+		cfg.UpdateChannel = channel
+	})
 }
 
 // SetUIPreferences validates and persists all display-only preferences at once.

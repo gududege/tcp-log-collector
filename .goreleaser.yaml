@@ -38,6 +38,14 @@ before:
 
 # The application version lives in main.go (var version). Do not add linker -X
 # overrides for main.version here: GoReleaser must not change it.
+#
+# MyGo's updater needs three values that `mygo build` normally links in:
+# production=1 marks the build as release (not development); packageUpdateFeed
+# is the signed manifest of this platform's target; packageUpdateKey is the
+# Ed25519 public key that verifies the archive. MYGO_UPDATE_PUBLIC_KEY comes
+# from the release workflow; local builds without it simply keep updates
+# disabled (Settings → About shows why). scripts/updatepack writes the
+# manifests and archives that the feed names.
 builds:
   - id: windows-amd64
     main: .
@@ -51,6 +59,9 @@ builds:
     ldflags:
       - -s -w
       - -H windowsgui
+      - -X github.com/egoist/mygo.production=1
+      - "-X github.com/egoist/mygo.packageUpdateFeed=https://github.com/gududege/tcp-log-collector/releases/latest/download/update-{{ .Os }}-{{ .Arch }}.json"
+      - "-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}"
     goos:
       - windows
     goarch:
@@ -68,6 +79,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
+      - -X github.com/egoist/mygo.production=1
+      - "-X github.com/egoist/mygo.packageUpdateFeed=https://github.com/gududege/tcp-log-collector/releases/latest/download/update-{{ .Os }}-{{ .Arch }}.json"
+      - "-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}"
     goos:
       - linux
     goarch:
@@ -85,6 +99,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
+      # A plain macOS binary cannot self-update (MyGo needs an .app bundle),
+      # so only the production marker is linked in here.
+      - -X github.com/egoist/mygo.production=1
     goos:
       - darwin
     goarch:

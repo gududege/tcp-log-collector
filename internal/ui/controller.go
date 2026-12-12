@@ -165,6 +165,10 @@ type Settings struct {
 	// Language is the language code in the i18n locale registry.
 	Language string
 
+	// UpdateChannel is the update channel shown in Settings → About: stable
+	// or beta.
+	UpdateChannel string
+
 	// UI holds theme, font, and data presentation preferences.
 	UI UIPreferences
 }
@@ -236,6 +240,8 @@ type Controller interface {
 	Settings() Settings
 	SaveSettings(s Settings) error
 	SetLanguage(language string) error
+	// SetUpdateChannel persists the update channel (stable or beta).
+	SetUpdateChannel(channel string) error
 	// SetUIPreferences persists all display-only preferences (the UI applies the hot-swap immediately).
 	SetUIPreferences(p UIPreferences) error
 

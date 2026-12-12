@@ -385,6 +385,38 @@ const (
 	Label_StatusBar_Standard      = "Label_StatusBar_Standard"
 )
 
+// Message keys of the Settings → About update section.
+const (
+	Fmt_UpdateProgress         = "Fmt_UpdateProgress"
+	Hint_UpdateSigned          = "Hint_UpdateSigned"
+	Label_About_LatestVersion  = "Label_About_LatestVersion"
+	Label_About_UpdateStatus   = "Label_About_UpdateStatus"
+	Label_Button_CheckUpdate   = "Label_Button_CheckUpdate"
+	Label_Button_InstallUpdate = "Label_Button_InstallUpdate"
+	Label_Button_Later         = "Label_Button_Later"
+	Label_Button_ReleaseNotes  = "Label_Button_ReleaseNotes"
+	Label_Button_RestartNow    = "Label_Button_RestartNow"
+	Label_Dialog_InstallUpdate = "Label_Dialog_InstallUpdate"
+	Label_Dialog_UpdateAvailable = "Label_Dialog_UpdateAvailable"
+	Label_Field_UpdateChannel  = "Label_Field_UpdateChannel"
+	Label_Section_Update       = "Label_Section_Update"
+	Label_UpdateChannel_Stable = "Label_UpdateChannel_Stable"
+	Label_UpdateChannel_Test   = "Label_UpdateChannel_Test"
+	Msg_ConfirmInstallUpdate   = "Msg_ConfirmInstallUpdate"
+	Msg_UpdateChannelChanged   = "Msg_UpdateChannelChanged"
+	Msg_UpdateChannelFailed    = "Msg_UpdateChannelFailed"
+	Msg_UpdateAvailable        = "Msg_UpdateAvailable"
+	Msg_UpdateCheckFailed      = "Msg_UpdateCheckFailed"
+	Msg_UpdateChecking         = "Msg_UpdateChecking"
+	Msg_UpdateDisabled         = "Msg_UpdateDisabled"
+	Msg_UpdateInstallFailed    = "Msg_UpdateInstallFailed"
+	Msg_UpdateInstalled        = "Msg_UpdateInstalled"
+	Msg_UpdateInstalling       = "Msg_UpdateInstalling"
+	Msg_UpdateNotChecked       = "Msg_UpdateNotChecked"
+	Msg_UpdatePrompt           = "Msg_UpdatePrompt"
+	Msg_UpdateUpToDate         = "Msg_UpdateUpToDate"
+)
+
 // Message keys of the Variables page (PLC S7 / OPC UA variable read/write).
 const (
 	Fmt_BrowseTitle        = "Fmt_BrowseTitle"

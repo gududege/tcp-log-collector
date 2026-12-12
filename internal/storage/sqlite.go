@@ -72,11 +72,16 @@ func BuildDSN(path string, walAutoCheckpoint int) string {
 }
 
 // ReadOnlyDSN builds the read-only connection string (mode=ro + query_only=ON).
+// The read pool is also tuned for large log files: the default 2 MiB page cache makes repeated
+// scans of a 100+ MB file go back to the OS every time, and the default temp store writes sorts
+// to disk. cache_size is a per-connection ceiling and SQLite grows it on demand.
 func ReadOnlyDSN(path string) string {
 	q := url.Values{}
 	q.Add("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "query_only(ON)")
+	q.Add("_pragma", "cache_size(-16384)")
+	q.Add("_pragma", "temp_store(memory)")
 	return "file:" + escapePath(path) + "?" + q.Encode()
 }
 
@@ -95,7 +100,9 @@ func OpenWriter(ctx context.Context, path string, walAutoCheckpoint int) (*sql.D
 	return db, nil
 }
 
-// OpenReadOnly opens a read-only database connection for UI queries.
+// OpenReadOnly opens a read-only database connection for UI queries. The pool holds three
+// connections: the SQL Explorer pins one for counting (data_version is per connection) while a
+// paged query uses another and keeps a third free for the listed pages.
 func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("open read-only %s: %w", path, err)
@@ -104,8 +111,8 @@ func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open read-only %s: %w", path, err)
 	}
-	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(2)
+	db.SetMaxOpenConns(3)
+	db.SetMaxIdleConns(3)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping read-only %s: %w", path, err)

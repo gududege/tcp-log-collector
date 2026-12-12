@@ -25,6 +25,28 @@ import (
 // least-recently-used time to avoid unbounded growth of open connections during long runs (especially with size-based rotation).
 const maxOpenDBs = 8
 
+// maxCachedCounts bounds the row-count cache: one entry per distinct (file, statement) pair.
+const maxCachedCounts = 64
+
+// countKey identifies a cached total: the database file plus the statement whose rows it counts
+// (with ORDER BY stripped, since ordering never changes the count).
+type countKey struct {
+	path string
+	stmt string
+}
+
+// countEntry is the total row count of one statement together with the PRAGMA data_version it was
+// counted at. The read connections never write, so data_version only changes when another
+// connection (the batch writer) commits: an equal version therefore means the cached total still
+// describes the file, and a different one invalidates it. data_version is a per-connection value
+// that may only be compared with readings from the same connection, so both the reading and the
+// COUNT run on one pinned connection per file (see countConns).
+type countEntry struct {
+	total       int64
+	dataVersion int64
+	usedAt      time.Time
+}
+
 // Backend is the real Controller implementation: read-only queries use a separate mode=ro connection.
 type Backend struct {
 	app *app.App
@@ -32,15 +54,30 @@ type Backend struct {
 	mu       sync.Mutex
 	dbs      map[string]*sql.DB
 	dbUsedAt map[string]time.Time
-	closed   bool
+	// countConns pins one connection of each read pool for counting: data_version is meaningful
+	// only on the connection that read it, so the COUNT and its version must come from the same
+	// physical connection every time. The remaining pool connections serve the page SELECT.
+	countConns map[string]*sql.Conn
+	closed     bool
+
+	countMu sync.Mutex
+	counts  map[countKey]countEntry
+
+	// pageGate admits one paged query at a time. Its COUNT runs on the file's pinned count
+	// connection while the page SELECT uses the pool, so a second paged request must wait rather
+	// than contend for both.
+	pageGate chan struct{}
 }
 
 // NewController creates a controller on top of an initialized (not yet started) backend.
 func NewController(a *app.App) *Backend {
 	return &Backend{
-		app:      a,
-		dbs:      make(map[string]*sql.DB),
-		dbUsedAt: make(map[string]time.Time),
+		app:        a,
+		dbs:        make(map[string]*sql.DB),
+		dbUsedAt:   make(map[string]time.Time),
+		countConns: make(map[string]*sql.Conn),
+		counts:     make(map[countKey]countEntry),
+		pageGate:   make(chan struct{}, 1),
 	}
 }
 
@@ -150,10 +187,24 @@ func (b *Backend) Stop() {
 	for _, db := range b.dbs {
 		dbs = append(dbs, db)
 	}
+	conns := make([]*sql.Conn, 0, len(b.countConns))
+	for _, conn := range b.countConns {
+		conns = append(conns, conn)
+	}
 	b.dbs = make(map[string]*sql.DB)
 	b.dbUsedAt = make(map[string]time.Time)
+	b.countConns = make(map[string]*sql.Conn)
 	b.mu.Unlock()
 
+	b.countMu.Lock()
+	b.counts = make(map[countKey]countEntry)
+	b.countMu.Unlock()
+
+	// The pinned connection belongs to its pool: close it first so closing the pool cannot wait
+	// for a connection that is still checked out.
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
 	for _, db := range dbs {
 		_ = db.Close()
 	}
@@ -213,6 +264,8 @@ func (b *Backend) resolveDB(file string) (string, error) {
 
 // readDB opens (or reuses) a read-only connection; connections are LRU-cached by last-used time,
 // and when the count exceeds maxOpenDBs the least recently used database file is closed and evicted.
+// Each file also pins one connection for counting, so cached totals are keyed by a data_version that
+// is comparable across queries (see countEntry).
 func (b *Backend) readDB(path string) (*sql.DB, error) {
 	b.mu.Lock()
 	if b.closed {
@@ -230,22 +283,36 @@ func (b *Backend) readDB(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("pin count connection %s: %w", path, err)
+	}
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
+		_ = conn.Close()
 		_ = db.Close()
 		return nil, errors.New("application is shutting down")
 	}
 	if existing, ok := b.dbs[path]; ok {
 		b.dbUsedAt[path] = time.Now()
 		b.mu.Unlock()
+		_ = conn.Close()
 		_ = db.Close()
 		return existing, nil
 	}
 	b.dbs[path] = db
 	b.dbUsedAt[path] = time.Now()
+	b.countConns[path] = conn
 	// The current path was just used, so it cannot be selected for eviction.
+	type evicted struct {
+		path string
+		conn *sql.Conn
+		db   *sql.DB
+	}
+	var old []evicted
 	for len(b.dbs) > maxOpenDBs {
 		oldestPath, oldestAt := "", time.Time{}
 		for p, at := range b.dbUsedAt {
@@ -259,14 +326,97 @@ func (b *Backend) readDB(path string) (*sql.DB, error) {
 		if oldestPath == "" || oldestPath == path {
 			break
 		}
-		if old := b.dbs[oldestPath]; old != nil {
-			_ = old.Close()
-		}
+		old = append(old, evicted{path: oldestPath, conn: b.countConns[oldestPath], db: b.dbs[oldestPath]})
 		delete(b.dbs, oldestPath)
 		delete(b.dbUsedAt, oldestPath)
+		delete(b.countConns, oldestPath)
 	}
 	b.mu.Unlock()
+
+	// Close outside the lock: a pinned connection is only returned to the pool once its last
+	// query finishes, and closing the pool then waits for it.
+	for _, e := range old {
+		if e.conn != nil {
+			_ = e.conn.Close()
+		}
+		if e.db != nil {
+			_ = e.db.Close()
+		}
+		b.dropCounts(e.path)
+	}
 	return db, nil
+}
+
+// countConn returns the connection pinned for counting a file, or nil when the file is not open.
+func (b *Backend) countConn(path string) *sql.Conn {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.countConns[path]
+}
+
+// dropCounts discards the cached totals of one database file (the handle is being closed).
+func (b *Backend) dropCounts(path string) {
+	b.countMu.Lock()
+	defer b.countMu.Unlock()
+	for key := range b.counts {
+		if key.path == path {
+			delete(b.counts, key)
+		}
+	}
+}
+
+// cachedTotal returns the cached row count of a statement when it was counted at the current
+// data_version; ok=false means the count must be run again.
+func (b *Backend) cachedTotal(path, stmt string, dataVersion int64) (total int64, ok bool) {
+	key := countKey{path: path, stmt: stmt}
+	b.countMu.Lock()
+	defer b.countMu.Unlock()
+	entry, ok := b.counts[key]
+	if !ok || entry.dataVersion != dataVersion {
+		return 0, false
+	}
+	entry.usedAt = time.Now()
+	b.counts[key] = entry
+	return entry.total, true
+}
+
+// storeTotal caches a row count measured at dataVersion, evicting the least recently used entry
+// when the cache is full.
+func (b *Backend) storeTotal(path, stmt string, dataVersion, total int64) {
+	b.countMu.Lock()
+	defer b.countMu.Unlock()
+	if b.counts == nil {
+		b.counts = make(map[countKey]countEntry)
+	}
+	if len(b.counts) >= maxCachedCounts {
+		var oldest countKey
+		var oldestAt time.Time
+		for key, entry := range b.counts {
+			if oldestAt.IsZero() || entry.usedAt.Before(oldestAt) {
+				oldest, oldestAt = key, entry.usedAt
+			}
+		}
+		delete(b.counts, oldest)
+	}
+	b.counts[countKey{path: path, stmt: stmt}] = countEntry{
+		total: total, dataVersion: dataVersion, usedAt: time.Now(),
+	}
+}
+
+// rowQuery is the read side shared by *sql.DB and *sql.Conn.
+type rowQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// readDataVersion reads the data_version of the database. It must run on the same connection as
+// the counts it validates: SQLite documents the value as a per-connection property that is only
+// meaningful when compared with another reading from that connection.
+func readDataVersion(ctx context.Context, q rowQuery) (int64, error) {
+	var version int64
+	if err := q.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
+		return 0, err
+	}
+	return version, nil
 }
 
 // RawLogSince returns raw packets and connection events with a sequence number greater than seq (oldest first).
@@ -365,8 +515,9 @@ func (b *Backend) RunSQL(ctx context.Context, file string, stmt string, timeout 
 	return result, err
 }
 
-// RunSQLPage executes a paged query on a read-only connection: first COUNT(*) for the total, then
-// LIMIT/OFFSET for the current page; handwritten SQL is safely treated as a subquery so the total and pages stay consistent.
+// RunSQLPage executes a paged query on a read-only connection: the total comes from a COUNT over
+// the statement with ORDER BY stripped (cached per file and data_version), and the page itself from
+// LIMIT/OFFSET; handwritten SQL is safely treated as a subquery so the total and pages stay consistent.
 func (b *Backend) RunSQLPage(ctx context.Context, file, stmt string, page, pageSize int, timeout time.Duration) (QueryResult, error) {
 	stmt = normalizeSQL(stmt)
 	if stmt == "" {
@@ -401,10 +552,34 @@ func (b *Backend) RunSQLPage(ctx context.Context, file, stmt string, page, pageS
 	defer cancel()
 
 	start := time.Now()
+	// One paged query at a time: it counts on the file's pinned connection while the page SELECT
+	// uses the pool, so a second request would only contend for the same connections.
+	select {
+	case b.pageGate <- struct{}{}:
+	case <-ctx.Done():
+		return QueryResult{}, ctx.Err()
+	}
+	defer func() { <-b.pageGate }()
+
+	// ORDER BY cannot change the number of matched rows, so the count statement drops it: the
+	// subquery then flattens and SQLite answers the count from the narrowest index instead of
+	// scanning the whole table. The stripped statement doubles as the cache key.
+	countStmt, countKeyStmt := countStatement(stmt)
+	// The count and the data_version that validates its cache entry must come from one physical
+	// connection: SQLite's data_version is per connection and only comparable with itself.
+	var counter rowQuery
+	conn := b.countConn(path)
+	pinned := conn != nil
+	if pinned {
+		counter = conn
+	} else {
+		counter = db // the file was evicted meanwhile: count correctly, just do not cache
+	}
+	dataVersion, versionErr := readDataVersion(ctx, counter)
 	var total int64
-	// Wrap in newlines: prevents a trailing -- line comment in the user's statement from swallowing the closing parenthesis or the appended LIMIT.
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (\n"+stmt+"\n)").Scan(&total); err != nil {
-		return QueryResult{}, fmt.Errorf("failed to count rows: %w", err)
+	cached := false
+	if pinned && versionErr == nil {
+		total, cached = b.cachedTotal(path, countKeyStmt, dataVersion)
 	}
 
 	offset := int64(page-1) * int64(pageSize)
@@ -415,12 +590,45 @@ func (b *Backend) RunSQLPage(ctx context.Context, file, stmt string, page, pageS
 		// so the order is stable in practice, but the SQL standard gives no guarantee for an unordered outer query (best-effort).
 		pageStmt = "SELECT * FROM (\n" + stmt + "\n)"
 	}
-	result, err := scanQuery(ctx, db, pageStmt+"\nLIMIT ? OFFSET ?", 0, pageSize, offset)
+	pagedStmt := pageStmt + "\nLIMIT ? OFFSET ?"
+
+	var result QueryResult
+	var pageErr error
+	if cached {
+		result, pageErr = scanQuery(ctx, db, pagedStmt, 0, pageSize, offset)
+	} else {
+		// Both statements read the same file: run them at the same time, the count on the pinned
+		// connection and the page on the pool, so the request waits for the slower one.
+		var countErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			countErr = counter.QueryRowContext(ctx, countStmt).Scan(&total)
+		}()
+		go func() {
+			defer wg.Done()
+			result, pageErr = scanQuery(ctx, db, pagedStmt, 0, pageSize, offset)
+		}()
+		wg.Wait()
+		stripped := countErr == nil
+		if !stripped {
+			// Statements the ORDER BY stripper cannot rewrite safely (comments and other edge
+			// cases) still have a correct, if slower, count: wrap the statement as it is.
+			total = 0
+			if err := counter.QueryRowContext(ctx, countFallbackStatement(stmt)).Scan(&total); err != nil {
+				return QueryResult{}, fmt.Errorf("failed to count rows: %w", countErr)
+			}
+		}
+		if pinned && versionErr == nil && stripped {
+			b.storeTotal(path, countKeyStmt, dataVersion, total)
+		}
+	}
 	result.Total = total
 	result.Page = page
 	result.PageSize = pageSize
 	result.Elapsed = time.Since(start)
-	return result, err
+	return result, pageErr
 }
 
 // maxSQLPageSize is the per-page row limit (prevents fetching too much data at once).

@@ -51,14 +51,15 @@ func (f sqlExportFormat) labelKey() string {
 	}
 }
 
+// sqlExportFormats lists the file formats every export menu offers.
+var sqlExportFormats = []sqlExportFormat{sqlExportCSV, sqlExportXLSX, sqlExportJSON, sqlExportMarkdown}
+
 // sqlExportButton draws the "Export" menu button: the format menu is drawn by MyGo.
 func (a *App) sqlExportButton(c *myui.Context) {
 	q := &a.sql.queries
-	formats := []sqlExportFormat{sqlExportCSV, sqlExportXLSX, sqlExportJSON, sqlExportMarkdown}
-
 	btn := myui.Button(c, a.t(Label_Button_Export)).Label(a.t(Label_Button_Export))
 	btn.PopoverMenuButton(func(m *myui.Menu) {
-		for _, f := range formats {
+		for _, f := range sqlExportFormats {
 			if m.Item(a.t(f.labelKey())).Chosen() {
 				a.exportSQLResult(f)
 			}
@@ -79,7 +80,13 @@ func (a *App) exportSQLResult(f sqlExportFormat) {
 	for i, row := range s.result.Rows {
 		rows[i] = append([]string(nil), row...)
 	}
-	table := s.tableSel
+	a.exportSQLSubset(f, cols, rows, s.tableSel)
+}
+
+// exportSQLSubset exports the given columns and rows asynchronously, through the save dialog. The
+// column and row slices are already projected, so a column, a row or a cell block exports as is.
+// Every export carries the column names as its header row.
+func (a *App) exportSQLSubset(f sqlExportFormat, cols []QueryColumn, rows [][]string, table string) {
 	title := a.t(Label_Dialog_Export)
 	filterName := a.t(f.labelKey())
 
@@ -120,7 +127,7 @@ func (a *App) exportSQLResult(f sqlExportFormat) {
 	}()
 }
 
-// encodeSQLExport encodes the current result page in the specified format.
+// encodeSQLExport encodes a result set with its header row.
 func encodeSQLExport(f sqlExportFormat, cols []QueryColumn, rows [][]string) ([]byte, error) {
 	switch f {
 	case sqlExportCSV:
@@ -308,7 +315,7 @@ const (
 </Relationships>`
 )
 
-// xlsxSheetXML generates the worksheet XML.
+// xlsxSheetXML generates the worksheet XML, with the column names as row 1.
 func xlsxSheetXML(cols []QueryColumn, rows [][]string) string {
 	var b strings.Builder
 	b.WriteString(xmlHeader)
@@ -339,7 +346,7 @@ func xlsxSheetXML(cols []QueryColumn, rows [][]string) string {
 	}
 	writeRow(1, header)
 	for i, row := range rows {
-		writeRow(i+2, row)
+		writeRow(2+i, row)
 	}
 	b.WriteString(`</sheetData></worksheet>`)
 	return b.String()

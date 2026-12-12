@@ -54,7 +54,6 @@ func (a *App) stateLabel(state string) string {
 // Message key constants: named by usage (categorized by the Label_/Msg_/Fmt_/Hint_/Suffix_ prefixes);
 // the value equals the constant name, i.e. the key used in the locale JSON files.
 const (
-	Fmt_ColumnTypesPrefix                = "Fmt_ColumnTypesPrefix"
 	Fmt_CommitFile                       = "Fmt_CommitFile"
 	Fmt_ConnectionID                     = "Fmt_ConnectionID"
 	Fmt_ConnectionListItem               = "Fmt_ConnectionListItem"
@@ -159,6 +158,15 @@ const (
 	Label_Export_JSON                    = "Label_Export_JSON"
 	Label_Export_Markdown                = "Label_Export_Markdown"
 	Label_Export_XLSX                    = "Label_Export_XLSX"
+	// SQL result table: header and cell menu items.
+	Label_Format_Text                    = "Label_Format_Text"
+	Label_Menu_Column                    = "Label_Menu_Column"
+	Label_Menu_Filter                    = "Label_Menu_Filter"
+	Label_Menu_Freeze                    = "Label_Menu_Freeze"
+	Label_Menu_HideColumn                = "Label_Menu_HideColumn"
+	Label_Menu_SortAscending             = "Label_Menu_SortAscending"
+	Label_Menu_SortDescending            = "Label_Menu_SortDescending"
+	Label_Menu_Unfreeze                  = "Label_Menu_Unfreeze"
 	Label_Field_AppearanceMode           = "Label_Field_AppearanceMode"
 	Label_Field_AutoRefresh              = "Label_Field_AutoRefresh"
 	Label_Field_AutoRefreshSeconds       = "Label_Field_AutoRefreshSeconds"

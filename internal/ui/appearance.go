@@ -202,6 +202,11 @@ func ApplyThemeSource(mode string) {
 func (a *App) Theme(c *myui.Context) *myui.Theme {
 	t := theme.Onevra(c)
 	a.applyAppearance(c, t)
+	// Every popup menu — the result table's header and cell menus, the log viewer's copy menu, and
+	// the text inputs' editing menu — is drawn in the window with the app's theme. The system's own
+	// menu styling would stand out beside the rest of the UI. The Shell calls this hook every frame,
+	// so the setting is in force for every region and every menu.
+	c.SetMenuPresentation(myui.PopoverMenus)
 	return t
 }
 

@@ -1063,8 +1063,12 @@ func TestSQLExplorerRunsAndShowsResult(t *testing.T) {
 	pump(t, tt, sched, "SQL result display", func() bool {
 		return tt.HasText("alpha")
 	})
-	if !tt.HasText("列类型：id (INTEGER) · descr (TEXT)") {
-		t.Errorf("column types are not displayed: %v", tt.Texts())
+	// The column types live in the header now; the row-number column leads the table.
+	if !tt.HasText("INTEGER") || !tt.HasText("TEXT") {
+		t.Errorf("column types are not shown in the header: %v", tt.Texts())
+	}
+	if !tt.HasText("#") {
+		t.Errorf("the row-number column is missing: %v", tt.Texts())
 	}
 }
 
@@ -1340,7 +1344,7 @@ func TestSQLExportMenu(t *testing.T) {
 	if err := tt.Click("SQL 查询"); err != nil {
 		t.Fatalf("Click SQL Explorer: %v", err)
 	}
-	pump(t, tt, sched, "SQL results", func() bool { return tt.HasText("列类型：id (INTEGER)") })
+	pump(t, tt, sched, "SQL results", func() bool { return tt.HasText("INTEGER") })
 
 	if err := tt.Click("导出"); err != nil {
 		t.Fatalf("Click export: %v", err)

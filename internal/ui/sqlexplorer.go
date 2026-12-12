@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,17 @@ const (
 	sqlHeartbeat         = 250 * time.Millisecond
 	// sqlMetaRetry is the retry interval after table metadata loading fails.
 	sqlMetaRetry = 2 * time.Second
+)
+
+// The result table's first column is the spreadsheet-like row number: its ID is not a column name,
+// so a result column can never collide with it. Every column's width is measured from its header
+// (see refreshSQLColumnWidths); the constants are the fallbacks for a table built without a theme.
+const (
+	sqlRowNumberID    = "__row__"
+	sqlRowNumberTitle = "#"
+	sqlRowNumberWidth float32 = 60
+	sqlColumnWidth    float32 = 170
+	sqlColumnMinWidth float32 = 80
 )
 
 // sqlAutoRefreshPresets are the preset intervals of the auto-refresh dropdown (0s means off).
@@ -80,6 +92,33 @@ type sqlExplorerState struct {
 	// the body handed to the backend for paged execution (with the paging tail removed). Both stay in sync with the query bar in real time.
 	stmt     string
 	baseStmt string
+
+	// frozenCols is the number of leading data columns pinned while the rest scroll sideways;
+	// the "#" row-number column is always pinned.
+	frozenCols int
+	// colSelAnchor is the column a Shift-click on a header extends the column selection from.
+	colSelAnchor string
+	// pendingColumnSelect is a column selection requested from a header click: the Table must be
+	// built before SelectColumns can resolve the column positions.
+	pendingColumnSelect *sqlColumnSelect
+	// columnOrder is the column order last written back to the SELECT list, so a native column
+	// drag is detected once instead of every frame.
+	columnOrder []string
+	// headerMenus holds the open flag of each column header's menu button, by column ID.
+	headerMenus map[string]*bool
+
+	// colWidths is each result column's default width, measured so its whole header fits; it is
+	// also the column's minimum, so a resize can never squeeze the title. rowNumberWidth is the "#"
+	// column's width for the widest row number of the current page. headerWidths caches the
+	// measurements and widthKey identifies the font metrics they were taken with.
+	colWidths      []float32
+	headerWidths   map[string]float32
+	widthKey       string
+	rowNumberWidth float32
+	// lastWidths snapshots the table's column widths and column set, so a double-click fit of one
+	// column can be told from a manual resize and extended to every column.
+	lastWidths map[string]float32
+	widthCols  string
 	// parseWarn indicates the editor statement cannot be fully mapped back to the query bar (custom SQL written by the user).
 	parseWarn bool
 	// filterResetPage records whether to return to the first page when the debounced query fires.
@@ -119,7 +158,7 @@ func (a *App) sqlExplorerView(c *myui.Context) {
 			a.sqlStatementInput(c)
 			a.sqlStatusLine(c)
 		})
-		// Bottom card: result table, column types, and pager (including the merged query status).
+		// Bottom card: result table (column types are in its header) and pager (including the merged query status).
 		myui.Column(c).Fill().Grow(1).Padding(t.Space(2), t.Space(2.5)).Gap(t.Space(1)).
 			Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Children(func() {
 			a.sqlResultPane(c)
@@ -354,7 +393,8 @@ func sqlAutoRefreshInterval(sel, custom string) time.Duration {
 	return time.Duration(n) * time.Second
 }
 
-// sqlResultPane renders the result table, column types, and pager.
+// sqlResultPane renders the result table and pager. Column types are shown in the header instead of
+// a separate line below the table.
 func (a *App) sqlResultPane(c *myui.Context) {
 	s := &a.sql
 	t := c.Theme()
@@ -365,12 +405,18 @@ func (a *App) sqlResultPane(c *myui.Context) {
 		case len(s.result.Rows) == 0:
 			emptyState(c, lucide.Table2(), a.t(Hint_SQLNoRows), "", nil)
 		default:
+			// Widths come from the headers, so a column never truncates its title and the default
+			// width is exactly that; the row-number column follows the page's widest number.
+			a.refreshSQLColumnWidths(c)
 			cols := a.sqlResultColumns()
 			s.rows.Selection = &s.resultSelection
 			s.rows.CellSelect = true
 			// Wide results build only the columns in view; every result column has a width.
 			s.rows.VirtualColumns = true
-			s.rows.CellsStyle = a.tableCellsStyle(t, t.Background)
+			s.rows.CellsStyle = a.sqlCellsStyle(t)
+			s.rows.HeaderCell = func(cell myui.Element, col int) { a.sqlHeaderCell(c, cell, col) }
+			s.rows.HeaderMenu = func(m *myui.Menu, col int) { a.sqlHeaderMenu(c, m, col) }
+			s.rows.CellMenu = func(m *myui.Menu, row, col int) { a.sqlCellMenu(c, m, row, col) }
 			s.rows.Label = func(row int) string {
 				if row < 0 || row >= len(s.result.Rows) {
 					return ""
@@ -378,45 +424,147 @@ func (a *App) sqlResultPane(c *myui.Context) {
 				return strings.Join(s.result.Rows[row], "  ")
 			}
 			table := myui.Table(c, &s.rows, cols, len(s.result.Rows), func(row, col int) {
-				if row < 0 || row >= len(s.result.Rows) {
+				if row < 0 || row >= len(s.result.Rows) || col < 0 || col >= len(cols) {
+					return
+				}
+				if col == 0 {
+					a.sqlRowNumberCell(c, row)
 					return
 				}
 				cells := s.result.Rows[row]
-				if col < 0 || col >= len(cells) {
+				i := col - 1
+				if i >= len(cells) {
 					return
 				}
 				// Alignment is unified to left by the column definitions; numeric only decides whether to use tabular digit glyphs.
-				numeric := col < len(s.result.Columns) && isNumericColumnType(s.result.Columns[col].Type)
-				cell := a.dataCell(c, cells[col], numeric)
+				numeric := i < len(s.result.Columns) && isNumericColumnType(s.result.Columns[i].Type)
+				cell := a.sqlDataCell(c, cells[i], numeric)
 				if s.rows.CellSelected(row, col) {
 					// The selection is a translucent Selection rather than a solid Accent, preserving body text contrast.
 					cell.TextColor(t.Text)
 				}
 			}).Fill().Grow(1).Busy(s.running)
 			table.Label(a.t(Label_Section_SQLResults))
-		}
-
-		if s.hasResult && len(s.result.Columns) > 0 {
-			mutedText(c, a.t(Fmt_ColumnTypesPrefix)+columnTypes(s.result.Columns)).
-				FontSize(t.FontSize - 2).SingleLine()
+			// The Table has to be built before SelectColumns can resolve the columns, so a header
+			// click records the request and applies it here, in the same frame.
+			a.applyPendingColumnSelect()
+			// A dragged column changes the shown order: write it back into the SELECT list. The
+			// table reports a column drag only once the pointer lets go, so no query runs mid-drag.
+			if table.Changed() {
+				a.syncSQLColumnOrder()
+				// A double-click on a divider fits its column; with every cell chosen, the fit
+				// applies to every column, as Excel's does for the whole sheet.
+				a.maybeAutofitSQLColumns(c)
+			}
+			a.snapshotSQLWidths()
 		}
 		a.sqlPager(c)
 	})
 }
 
-// sqlResultColumns builds the result columns: headers and data are uniformly left-aligned; no local sorting is attached.
+// sqlResultColumns builds the result columns: the leading "#" column numbers the rows, the header
+// draws the type and menu button, and columns up to frozenCols stay pinned while the rest scrolls
+// sideways. No local sorting is attached: ordering is the query's ORDER BY, applied by the backend.
 func (a *App) sqlResultColumns() []myui.TableColumn {
 	s := &a.sql
-	cols := make([]myui.TableColumn, len(s.result.Columns))
+	cols := make([]myui.TableColumn, 0, len(s.result.Columns)+1)
+	// The row-number column is a spreadsheet's row header: a click or drag on its cells chooses
+	// whole rows, a click on its header every row and every column. Fixed keeps it first, and its
+	// width follows the widest number of the page (Fixed ignores a user's width).
+	numWidth := sqlRowNumberWidth
+	if s.rowNumberWidth > 0 {
+		numWidth = s.rowNumberWidth
+	}
+	cols = append(cols, myui.TableColumn{
+		Title: sqlRowNumberTitle, ID: sqlRowNumberID,
+		Width: numWidth, MinWidth: numWidth, Align: myui.Start,
+		RowHeader: true, Fixed: true, Frozen: true,
+	})
 	for i, col := range s.result.Columns {
-		cols[i] = myui.TableColumn{
-			Title: col.Name, ID: col.Name,
-			Width: 150, MinWidth: 60, Align: myui.Start,
-			// The first column stays visible while the rest scrolls sideways.
-			Frozen: i == 0,
+		// The measured header width is both the default and the minimum: the whole title (icon,
+		// name, type, menu button) always fits, and a resize cannot squeeze it further.
+		w := sqlColumnWidth
+		if i < len(s.colWidths) && s.colWidths[i] > 0 {
+			w = s.colWidths[i]
 		}
+		cols = append(cols, myui.TableColumn{
+			// The header is drawn whole by sqlHeaderCell (icon, name, type, menu), so the table's
+			// own title stays empty; the ID is the column name for layout and selection.
+			ID:    col.Name,
+			Width: w, MinWidth: w, Align: myui.Start,
+			// Only a leading run of Frozen columns is pinned; the "#" column leads, and every
+			// column has a width, which the native table requires.
+			Frozen: i < s.frozenCols,
+		})
 	}
 	return cols
+}
+
+// applyPendingColumnSelect applies a column selection requested by a header click. It runs after the
+// Table is built, because SelectColumns resolves columns against the built table.
+func (a *App) applyPendingColumnSelect() {
+	s := &a.sql
+	req := s.pendingColumnSelect
+	if req == nil {
+		return
+	}
+	s.pendingColumnSelect = nil
+	s.rows.SelectColumns(req.from, req.to)
+}
+
+// syncSQLColumnOrder writes a column order the user dragged back into the SELECT list, so the
+// displayed order and the query stay one thing. It must run after the Table is built.
+func (a *App) syncSQLColumnOrder() {
+	s := &a.sql
+	order := s.rows.Columns.Order
+	if len(order) == 0 || slices.Equal(order, s.columnOrder) {
+		return
+	}
+	s.columnOrder = slices.Clone(order)
+	names := make([]string, 0, len(order))
+	for _, id := range order {
+		if id == sqlRowNumberID || !hasSQLResultColumn(s.result.Columns, id) {
+			continue
+		}
+		names = append(names, id)
+	}
+	if len(names) == 0 || len(names) != len(s.result.Columns) {
+		return
+	}
+	current := make([]string, len(s.result.Columns))
+	for i, col := range s.result.Columns {
+		current[i] = col.Name
+	}
+	if slices.Equal(names, current) {
+		return
+	}
+	s.selectAll = false
+	s.selectedFields = make(map[string]bool, len(names))
+	for _, name := range names {
+		s.selectedFields[name] = true
+	}
+	s.fieldOrder = names
+	a.regenerateSQL()
+	a.runSQL(true)
+}
+
+// resetSQLTableState forgets the result-table view state that belongs to one table: freezing, the
+// recorded column order and an open header menu. The stored column order and widths go too, since
+// another table's columns are different ones.
+func (a *App) resetSQLTableState() {
+	s := &a.sql
+	s.frozenCols = 0
+	s.columnOrder = nil
+	s.colSelAnchor = ""
+	s.pendingColumnSelect = nil
+	s.headerMenus = make(map[string]*bool)
+	s.colWidths = nil
+	s.headerWidths = nil
+	s.widthKey = ""
+	s.rowNumberWidth = 0
+	s.lastWidths = nil
+	s.widthCols = ""
+	s.rows.Columns = myui.TableLayout{}
 }
 
 // clearSQLResultSelection discards the cell selection on the old result, preventing row numbers from landing on new data.
@@ -442,6 +590,7 @@ func (a *App) initSQLExplorer() {
 	s.autoRefreshCustom = sqlAutoRefreshCustom
 	s.autoRefreshEvery = 0
 	s.page = 1
+	s.headerMenus = make(map[string]*bool)
 	a.resetSQLSelectedFields()
 	a.regenerateSQL()
 	a.runSQL(true)
@@ -533,6 +682,7 @@ func (a *App) sqlFileChanged() {
 	// clearing the filter rules, clear the condition text as well.
 	s.where = ""
 	s.page = 1
+	a.resetSQLTableState()
 	a.resetSQLSelectedFields()
 	a.clearSQLResultSelection()
 	a.refreshSQLMetadata()
@@ -554,6 +704,7 @@ func (a *App) sqlTableChanged() {
 	// clearing the filter rules, clear the condition text as well.
 	s.where = ""
 	s.page = 1
+	a.resetSQLTableState()
 	a.resetSQLSelectedFields()
 	a.clearSQLResultSelection()
 	a.refreshSQLMetadata()
@@ -1038,16 +1189,4 @@ func containsString(items []string, s string) bool {
 		}
 	}
 	return false
-}
-
-func columnTypes(cols []QueryColumn) string {
-	parts := make([]string, 0, len(cols))
-	for _, c := range cols {
-		t := c.Type
-		if t == "" {
-			t = "?"
-		}
-		parts = append(parts, c.Name+" ("+t+")")
-	}
-	return strings.Join(parts, " · ")
 }

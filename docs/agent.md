@@ -78,7 +78,7 @@ goreleaser build --snapshot --clean
 goreleaser release --snapshot --clean
 ```
 
-应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.3`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
+应用版本只由 `main.go` 的 `version` 决定（当前 `0.0.4`）；GoReleaser 与手工 `go build` 都不覆盖它。GoReleaser 的快照版本只用于其自身构建元数据，不显示在 Settings → About；CI 发布时由工作流从该版本创建 `v<version>` 标签，标签不是版本来源。修改版本只改 `main.go`。
 
 CI 发布由 `.github/workflows/release.yml` 完成：推送到 `main` 后读取 `main.go` 的 `version`；若 GitHub Releases 已有 `v<version>` 则跳过，否则创建标签并运行 `goreleaser release --clean`，上传三平台归档与 `checksums.txt`。工作流使用最新主版本的官方 Action（Node 24 运行时），并安装最新 Node.js。
 

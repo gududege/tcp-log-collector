@@ -119,11 +119,17 @@ SQL Explorer（UI 线程）
   → 后台 goroutine：Controller.RunSQLPage
   → Backend.resolveDB（文件名或当前文件）
   → Backend.readDB（mode=ro + query_only=ON，LRU 最多 8 个）
-  → COUNT(*) 子查询 → SELECT ... LIMIT/OFFSET
+  → COUNT(*) 子查询（去掉顶层 ORDER BY）∥ SELECT ... LIMIT/OFFSET
   → 结果字符串矩阵 → UI 线程 Table 渲染
 ```
 
 - 每次查询带 SQL 超时（默认 30s），COUNT 与数据查询共享同一 Context。
+- 总行数按（数据库文件 + 计数语句 + `PRAGMA data_version`）缓存，写入连接提交后自动失效；
+  每个库固定一条只读计数连接，`data_version` 与 COUNT 都在它上面执行（SQLite 的 `data_version`
+  是连接私有值，只有同一连接先后读取才可比较）；
+  COUNT 语句去掉不影响行数的顶层 `ORDER BY`，让 SQLite 走索引扫描而不是整表扫描；
+  总数未命中缓存时 COUNT 与分页查询并发执行。
+- 只读连接设置 `cache_size(-16384)`、`temp_store(memory)`，避免大库重复扫描回落到 OS 与临时文件。
 - 单页行数上限 5000，并受 Settings `sql_explorer.max_rows` 进一步收窄。
 - 数据库文件名只允许基名（防止路径穿越）；打开前检查文件存在。
 

@@ -27,8 +27,9 @@ type sqlToken struct {
 
 // sqlScanTokens scans a statement and preserves each token's position: single-quoted strings (two
 // consecutive single quotes represent an escape) and double-quoted identifiers form a single token,
-// while parentheses, commas, and comparison operators are each their own token; semicolons and
-// whitespace are skipped.
+// while parentheses, commas, and comparison operators are each their own token; semicolons,
+// whitespace and comments (-- to the end of the line, /* ... */) are skipped. Skipping comments
+// matters to clause scanning: a keyword written in a comment must never be taken for a real clause.
 func sqlScanTokens(stmt string) []sqlToken {
 	var tokens []sqlToken
 	for i := 0; i < len(stmt); {
@@ -36,6 +37,20 @@ func sqlScanTokens(stmt string) []sqlToken {
 		switch {
 		case isSQLSpace(ch) || ch == ';':
 			i++
+		case ch == '-' && i+1 < len(stmt) && stmt[i+1] == '-':
+			for i < len(stmt) && stmt[i] != '\n' && stmt[i] != '\r' {
+				i++
+			}
+		case ch == '/' && i+1 < len(stmt) && stmt[i+1] == '*':
+			i += 2
+			for i+1 < len(stmt) && !(stmt[i] == '*' && stmt[i+1] == '/') {
+				i++
+			}
+			if i+1 < len(stmt) {
+				i += 2
+			} else {
+				i = len(stmt) // an unterminated comment runs to the end, as in SQLite
+			}
 		case ch == '\'' || ch == '"':
 			quote := ch
 			j := i + 1

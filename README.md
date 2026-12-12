@@ -20,7 +20,7 @@
 - **数据库轮转**：每个库文件是独立完整数据库；按 cron（默认每月 1 号 0:00）或主库 + WAL 大小轮转；启动自动打开最新文件并批量迁移历史库。
 - **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；轻量原生动效（页面/标签交叉淡入、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接。
 - **PLC 变量调试**：Variables 页通过 S7（gos7）与 OPC UA（gopcua）连接 PLC，读/写内部变量——地址实时校验、按秒轮询或手动读写、写入回读；OPC UA 支持地址空间浏览与类型识别（UDT 展开选成员）。独立于采集链路：永不自动连接、不经队列、不写库。
-- **SQL 工作台**：字段多选与拖动排序（列顺序即 SELECT 顺序，与编辑器双向同步）、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；始终使用只读连接。
+- **SQL 工作台**：字段多选与拖动排序（列顺序即 SELECT 顺序，与编辑器双向同步）、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；结果表是 Excel 风格：`#` 全局行号列（宽度随本页最大行号位数自动）、表头显示主键图标与列类型、点列头选中整列（Shift 连续扩选）、拖动列即重排 SELECT、可冻结前若干列；列宽按整条表头（图标+列名+类型+菜单按钮）测量，默认宽度即最小宽度（不小于 80 DIP），标题永不被裁，拖列边界（表头竖线）即改宽度，全选表格后双击任一数据列分隔线按本页数据整表自适应；表头/单元格/行号右键菜单支持隐藏列、冻结、排序、按单元格值筛选，以及按格式复制/导出单元格、整行、整列、框选区域或整页（均带表头）；始终使用只读连接。
 - **原始报文旁路**：每次 socket Read 与连接事件进入内存 Hub，可在 Log Viewer 查看；可选写入与库文件同规则轮转的 `logs_*.log`。
 
 ## 环境要求
@@ -58,7 +58,7 @@ go build -o bin\simclient.exe .\cmd\simclient
 goreleaser build --snapshot --clean
 ```
 
-应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.3`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
+应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.4`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
 
 `goreleaser build --snapshot` 的产物位于 `dist/`：`windows-amd64_windows_amd64_v1/tcp-log-collector.exe`、`linux-amd64_linux_amd64_v1/tcp-log-collector`、`darwin-arm64_darwin_arm64_v8.0/tcp-log-collector`。CI 发布时 `goreleaser release` 还会生成平台归档与校验和并上传到 GitHub Release。
 

@@ -71,8 +71,19 @@ func isNumericColumnType(typ string) bool {
 	return false
 }
 
+// sqlCellsStyle styles the SQL result table. Its zebra stripe is an accent tint rather than the page
+// background: the table sits in a Surface card, where a background-colored stripe was nearly invisible.
+// Chosen rows are not painted around the block: choosing a column marks every row as chosen, and the
+// row color would otherwise tint the whole table instead of just that column.
+func (a *App) sqlCellsStyle(t *myui.Theme) myui.CellsStyle {
+	style := a.tableCellsStyle(t, t.Accent.Alpha(0.1))
+	style.Row = myui.Transparent
+	return style
+}
+
 // dataCell combines a data cell: a single text item, using tabular numbers per preference.
-// Table column boundaries are expressed by the native Table's header and cell layout; no custom separators are overlaid.
+// Table column boundaries are expressed by the native Table's header and cell layout; the SQL
+// result table adds its own separators in sqlDataCell, and no separators are overlaid here.
 func (a *App) dataCell(c *myui.Context, text string, numeric bool) myui.Element {
 	el := myui.Text(c, text).SingleLine().TextColor(c.Theme().Text)
 	if numeric {

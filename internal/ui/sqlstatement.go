@@ -459,6 +459,68 @@ func sqlSpaceRune(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }
 
+// formatSQLStatement formats a statement for the popup editor: each top-level clause keyword
+// (SELECT / FROM / WHERE / GROUP BY / ORDER BY / LIMIT / OFFSET ...) starts on its own line,
+// and the clause body is collapsed onto that line.
+func formatSQLStatement(stmt string) string {
+	text := strings.TrimSpace(stmt)
+	if text == "" {
+		return ""
+	}
+	spans := sqlScanClauses(text)
+	if len(spans) == 0 {
+		return collapseSQLStatement(text)
+	}
+	lines := make([]string, 0, len(spans))
+	for _, span := range spans {
+		body := collapseSQLStatement(text[span.BodyStart:span.End])
+		if body == "" {
+			lines = append(lines, span.Keyword)
+		} else {
+			lines = append(lines, span.Keyword+" "+body)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// collapseSQLStatement rebuilds a statement as one canonical line from its tokens: string literals and
+// quoted identifiers keep their exact text, runs of whitespace collapse, and comments/semicolons are dropped.
+func collapseSQLStatement(stmt string) string {
+	tokens := sqlScanTokens(stmt)
+	if len(tokens) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for i, tok := range tokens {
+		if i > 0 && sqlTokenNeedsSpace(tokens[i-1].Text, tok.Text) {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(tok.Text)
+	}
+	return sb.String()
+}
+
+// sqlTokenNeedsSpace reports whether a space belongs between two rebuilt tokens.
+func sqlTokenNeedsSpace(prev, cur string) bool {
+	if cur == ")" || cur == "," || prev == "(" {
+		return false
+	}
+	if cur == "(" {
+		return sqlParenSpaceBefore(prev)
+	}
+	return true
+}
+
+// sqlParenSpaceBefore keeps a space before '(' after SQL keywords, while function calls stay tight.
+func sqlParenSpaceBefore(prev string) bool {
+	switch strings.ToUpper(prev) {
+	case "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "EXISTS",
+		"LIKE", "BETWEEN", "ON", "HAVING", "WHEN", "THEN", "ELSE", "VALUES":
+		return true
+	}
+	return false
+}
+
 // isSQLIdent reports whether the token is an unquoted identifier (letters, digits, underscores, dots).
 func isSQLIdent(tok string) bool {
 	if tok == "" {

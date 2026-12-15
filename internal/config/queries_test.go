@@ -40,6 +40,26 @@ func TestSavedQuerySaveListAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSavedQueryRemove(t *testing.T) {
+	cfg := Default()
+	if err := cfg.AddSavedQuery("Recent", "SELECT 1"); err != nil {
+		t.Fatalf("AddSavedQuery: %v", err)
+	}
+	if err := cfg.AddSavedQuery("All rows", "SELECT 2"); err != nil {
+		t.Fatalf("AddSavedQuery: %v", err)
+	}
+	if err := cfg.RemoveSavedQuery(" recent "); err != nil {
+		t.Fatalf("RemoveSavedQuery: %v", err)
+	}
+	list := cfg.SavedQueryList()
+	if len(list) != 1 || list[0].Name != "All rows" {
+		t.Errorf("after removal list = %+v, want only All rows", list)
+	}
+	if err := cfg.RemoveSavedQuery("missing"); !errors.Is(err, ErrQueryNotFound) {
+		t.Errorf("missing name should return ErrQueryNotFound, got %v", err)
+	}
+}
+
 func TestSavedQueryRejectsDuplicateName(t *testing.T) {
 	cfg := Default()
 	if err := cfg.AddSavedQuery("Recent", "SELECT 1"); err != nil {

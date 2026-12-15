@@ -43,8 +43,8 @@ before:
 # production=1 marks the build as release (not development); packageUpdateFeed
 # is the signed manifest of this platform's target; packageUpdateKey is the
 # Ed25519 public key that verifies the archive. MYGO_UPDATE_PUBLIC_KEY comes
-# from the release workflow; local builds without it simply keep updates
-# disabled (Settings → About shows why). scripts/updatepack writes the
+# from the release workflow; when it is unset (local snapshot builds) the -X
+# flag is omitted so updates stay disabled (Settings → About shows why). scripts/updatepack writes the
 # manifests and archives that the feed names.
 builds:
   - id: windows-amd64
@@ -61,7 +61,7 @@ builds:
       - -H windowsgui
       - -X github.com/egoist/mygo.production=1
       - "-X github.com/egoist/mygo.packageUpdateFeed=https://github.com/gududege/tcp-log-collector/releases/latest/download/update-{{ .Os }}-{{ .Arch }}.json"
-      - "-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}"
+      - '{{ if isEnvSet "MYGO_UPDATE_PUBLIC_KEY" }}-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}{{ end }}'
     goos:
       - windows
     goarch:
@@ -81,7 +81,7 @@ builds:
       - -s -w
       - -X github.com/egoist/mygo.production=1
       - "-X github.com/egoist/mygo.packageUpdateFeed=https://github.com/gududege/tcp-log-collector/releases/latest/download/update-{{ .Os }}-{{ .Arch }}.json"
-      - "-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}"
+      - '{{ if isEnvSet "MYGO_UPDATE_PUBLIC_KEY" }}-X github.com/egoist/mygo.packageUpdateKey={{ .Env.MYGO_UPDATE_PUBLIC_KEY }}{{ end }}'
     goos:
       - linux
     goarch:

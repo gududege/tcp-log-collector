@@ -20,6 +20,8 @@ var (
 	ErrQueryNameTooLong = errors.New("query name is too long")
 	// ErrQuerySQLEmpty indicates that the SQL statement is empty.
 	ErrQuerySQLEmpty = errors.New("query SQL is empty")
+	// ErrQueryNotFound indicates that no saved query has the requested name.
+	ErrQueryNotFound = errors.New("saved query not found")
 )
 
 // MaxQueryNameLen is the maximum number of characters in a query name (counted
@@ -74,6 +76,19 @@ func (a *App) AddSavedQuery(name, stmt string) error {
 		return strings.ToLower(a.SavedQueries[i].Name) < strings.ToLower(a.SavedQueries[j].Name)
 	})
 	return nil
+}
+
+// RemoveSavedQuery deletes the saved query with the given name (case-insensitive);
+// returns ErrQueryNotFound when no such query exists.
+func (a *App) RemoveSavedQuery(name string) error {
+	name = strings.TrimSpace(name)
+	for i, q := range a.SavedQueries {
+		if strings.EqualFold(q.Name, name) {
+			a.SavedQueries = append(a.SavedQueries[:i], a.SavedQueries[i+1:]...)
+			return nil
+		}
+	}
+	return ErrQueryNotFound
 }
 
 // SavedQueryList returns a copy of the queries sorted by name (for the UI to

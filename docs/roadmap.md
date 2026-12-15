@@ -214,7 +214,7 @@
 ## 10. 发布与版本
 
 - 推送 `main` 后，GitHub Actions `.github/workflows/release.yml` 读取 `main.go` 的 `version`；若已有 `v<version>` Release 则跳过，否则创建标签并运行 `goreleaser release --clean`，发布三平台归档与 `checksums.txt`；随后用 `scripts/updatepack` 生成 `update-<os>-<arch>.json` 与签名更新归档并上传。缺少 `MYGO_UPDATE_PUBLIC_KEY` / `MYGO_UPDATER_PRIVATE_KEY` 时工作流失败。
-- 应用版本固定来自 `main.go` 的 `version`（当前 `0.0.5`），与是否使用 GoReleaser、是否快照构建无关；Settings → About 显示该值。
+- 应用版本固定来自 `main.go` 的 `version`（当前 `0.0.6`），与是否使用 GoReleaser、是否快照构建无关；Settings → About 显示该值。
 - 发布标签 `v<version>` 由工作流从 `main.go` 派生，不是版本来源；不要用 `-X main.version` 覆盖。GoReleaser 的快照版本（无标签时为 `0.0.0-SNAPSHOT-*`）只用于其自身构建元数据，不写入应用版本。
 - 发布新版本只需修改 `main.go` 的 `version` 并推送到 `main`；同名 Release 已存在时工作流不会重复发布。
 - 发布前必须通过：

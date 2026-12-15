@@ -325,31 +325,30 @@ func moveFieldOrder(order []string, rows []int, to int) ([]string, bool) {
 	return next, true
 }
 
-// sqlFieldsCell renders the first row's third column: the SELECT field multi-select box.
+// sqlFieldsCell renders the second row's first column: the SELECT field multi-select box,
+// using the same composite box frame as WHERE / ORDER BY.
 func (a *App) sqlFieldsCell(c *myui.Context, labelWidth float32) myui.Element {
 	s := &a.sql
 	t := c.Theme()
 	display := a.sqlFieldsDisplay()
 	var field myui.Element
 	optionInline(c, labelWidth, a.t(Label_Field_SQLSelect), func() myui.Element {
-		field = myui.Row(c).Key("sql-select-fields").FillWidth().Height(34).
-			AlignItems(myui.Center).Gap(t.Space(1.5)).Padding(0, t.Space(1.5)).
-			Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
-			KeepFocus().Cursor(myui.CursorPointer).
-			Label(a.t(Label_Field_SQLSelect)).Tooltip(display).
-			Transition(motionColor)
-		field.Children(func() {
-			myui.Text(c, display).Grow(1).Shrink(1).SingleLine().
+		var btn myui.Element
+		field, btn, _ = a.sqlQueryFieldFrame(c, "sql-select-fields", lucide.List, a.t(Label_Field_SQLSelect), func() myui.Element {
+			return myui.Text(c, display).FontSize(12).Grow(1).Shrink(1).SingleLine().
 				TruncateMiddle().TextColor(t.Text).ContentTransition(motionText)
-			myui.Icon(c, lucide.ChevronDown()).Size(14, 14).TextColor(t.TextMuted)
 		})
+		field.KeepFocus().Cursor(myui.CursorPointer).
+			Label(a.t(Label_Field_SQLSelect)).Tooltip(display)
+		if btn.Clicked() {
+			s.fieldsOpen = !s.fieldsOpen
+		} else if field.Clicked() {
+			s.fieldsOpen = !s.fieldsOpen
+		}
 		if s.fieldsOpen {
 			field.Border(1, t.Accent)
 		} else if field.Hovered() {
 			field.Border(1, t.Accent)
-		}
-		if field.Clicked() {
-			s.fieldsOpen = !s.fieldsOpen
 		}
 		return field
 	})
@@ -367,28 +366,30 @@ func (a *App) sqlFieldsPicker(c *myui.Context, anchor myui.Element) {
 	order := a.sqlFieldOrder()
 
 	panel := myui.PopoverBase(c, anchor, &s.fieldsOpen, func(panel myui.Element) {
-		panel.MinWidth(t.Rem(18)).MaxWidth(t.Rem(26)).Padding(t.Space(1.5)).
+		panel.MinWidth(400).MaxWidth(520).Padding(10).
 			Background(t.Surface).Border(1, t.Border).Radius(t.Radius+2).
 			Shadow(0, 8, 24, 0, myui.RGBA(0, 0, 0, 0.18))
-		myui.Column(c).Gap(t.Space(0.5)).Children(func() {
-			// Provide the "Select All" shortcut only when a subset of fields is explicitly selected;
-			// with the default select-all, the list itself already contains all fields.
-			if !a.sqlSelectIsAll() {
-				if compactActionButton(c, a.t(Label_Option_AllFields)).Clicked() {
-					a.setSQLSelectAll(true)
+		myui.Column(c).Gap(8).Children(func() {
+			myui.Row(c).FillWidth().AlignItems(myui.Center).Children(func() {
+				myui.Text(c, a.t(Label_Field_SQLSelect)).FontSize(14).Bold()
+				myui.Spacer(c).Grow(1)
+				// Provide the "Select All" shortcut only when a subset of fields is explicitly selected;
+				// with the default select-all, the list itself already contains all fields.
+				if !a.sqlSelectIsAll() {
+					if actionButton(c, a.t(Label_Option_AllFields)).TextColor(t.TextMuted).Clicked() {
+						a.setSQLSelectAll(true)
+					}
 				}
-				myui.Divider(c)
-			}
+			})
 
 			if len(order) == 0 {
-				mutedText(c, a.t(Hint_SQLPickerNoFields)).FontSize(t.FontSize-1).
-					Padding(t.Space(1), t.Space(1.5))
+				mutedText(c, a.t(Hint_SQLPickerNoFields)).FontSize(11)
 				return
 			}
 			// The rows are dragged to reorder them, and that order is the SELECT
 			// list: say so once, above the list.
-			mutedText(c, a.t(Hint_SQLFieldsReorder)).FontSize(t.FontSize-2).
-				Padding(t.Space(0.5), t.Space(1.5))
+			mutedText(c, a.t(Hint_SQLFieldsReorder)).FontSize(11)
+
 			// Rows have a fixed height, so the panel fits them exactly rather than
 			// taking the whole maximum for a few fields.
 			rowH := t.FontSize*1.3 + t.Space(1)
@@ -427,6 +428,14 @@ func (a *App) sqlFieldsPicker(c *myui.Context, anchor myui.Element) {
 					a.toggleSQLField(col.Name, checked)
 				}
 			}).FillWidth().Height(h)
+
+			myui.Divider(c)
+			myui.Row(c).FillWidth().Gap(8).AlignItems(myui.Center).Children(func() {
+				myui.Spacer(c).Grow(1)
+				if actionButton(c, a.t(Label_Button_Done)).Clicked() {
+					s.fieldsOpen = false
+				}
+			})
 		})
 	})
 	panel.AttachedOrigin().Transition(motionPop)

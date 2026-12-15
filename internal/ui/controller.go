@@ -234,6 +234,8 @@ type Controller interface {
 	TableColumns(ctx context.Context, file, table string) ([]TableColumn, error)
 	// SaveQuery saves a favorite query; returns ErrQueryExists if the name already exists.
 	SaveQuery(ctx context.Context, name, stmt string) error
+	// DeleteSavedQuery removes a saved query by name.
+	DeleteSavedQuery(ctx context.Context, name string) error
 	// SavedQueries returns all saved queries (sorted by name).
 	SavedQueries(ctx context.Context) ([]SavedQuery, error)
 

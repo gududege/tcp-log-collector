@@ -58,7 +58,7 @@ go build -o bin\simclient.exe .\cmd\simclient
 goreleaser build --snapshot --clean
 ```
 
-应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.5`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
+应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.6`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
 
 `goreleaser build --snapshot` 的产物位于 `dist/`：`windows-amd64_windows_amd64_v1/tcp-log-collector.exe`、`linux-amd64_linux_amd64_v1/tcp-log-collector`、`darwin-arm64_darwin_arm64_v8.0/tcp-log-collector`。CI 发布时 `goreleaser release` 还会生成平台归档与校验和并上传到 GitHub Release。
 
@@ -88,7 +88,7 @@ Settings → About 的「更新」区可检查 GitHub Releases，并下载安装
 2. 在 GitHub 仓库的 Actions secrets 中添加 `MYGO_UPDATER_PRIVATE_KEY`（私钥内容）与 `MYGO_UPDATE_PUBLIC_KEY`（公钥内容）。
 3. **备份私钥**。已安装客户端只接受该私钥签名的更新；私钥丢失后无法再自动更新，只能手动分发新版本。
 
-GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.goreleaser.yaml`）；普通 `go build` 不带这些值，因此开发构建在 About 中显示“不可自更新”。
+GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.goreleaser.yaml`）；`MYGO_UPDATE_PUBLIC_KEY` 未设置时（本地快照构建）会跳过公钥注入，更新保持禁用；普通 `go build` 不带这些值，因此开发构建在 About 中显示“不可自更新”。
 
 ### 命令行参数
 

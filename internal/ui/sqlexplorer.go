@@ -33,8 +33,8 @@ const (
 // so a result column can never collide with it. Every column's width is measured from its header
 // (see refreshSQLColumnWidths); the constants are the fallbacks for a table built without a theme.
 const (
-	sqlRowNumberID    = "__row__"
-	sqlRowNumberTitle = "#"
+	sqlRowNumberID            = "__row__"
+	sqlRowNumberTitle         = "#"
 	sqlRowNumberWidth float32 = 60
 	sqlColumnWidth    float32 = 170
 	sqlColumnMinWidth float32 = 80
@@ -42,6 +42,12 @@ const (
 
 // sqlAutoRefreshPresets are the preset intervals of the auto-refresh dropdown (0s means off).
 var sqlAutoRefreshPresets = []string{"0s", "2s", "5s", "10s", "30s", "60s", "300s"}
+
+// sqlStatementEditorState is the modal SQL editor opened from the button left of the SQL statement input.
+type sqlStatementEditorState struct {
+	open  bool
+	draft string
+}
 
 type sqlExplorerState struct {
 	loaded bool
@@ -128,6 +134,7 @@ type sqlExplorerState struct {
 	sortPicker sqlSortPickerState
 	filter     sqlFilterState
 	queries    sqlQueriesState
+	stmtEditor sqlStatementEditorState
 
 	result    QueryResult
 	hasResult bool
@@ -169,6 +176,8 @@ func (a *App) sqlExplorerView(c *myui.Context) {
 	})
 
 	a.sqlSaveQueryDialog(c)
+	a.sqlDeleteQueryDialog(c)
+	a.sqlStatementEditorDialog(c)
 }
 
 // sqlLabelWidth is the unified label column width for the first three rows of the SQL page (scaled by the theme font size).
@@ -303,14 +312,25 @@ func (a *App) sqlStatusLine(c *myui.Context) {
 func (a *App) sqlStatementInput(c *myui.Context) {
 	s := &a.sql
 	t := c.Theme()
-	var input myui.Element
+	var input, field myui.Element
 	row := myui.Row(c).FillWidth().AlignItems(myui.Center).Gap(t.Space(1.5))
 	row.Children(func() {
 		optionInline(c, sqlLabelWidth(c), a.t(Label_Field_SQLStatement), func() myui.Element {
-			input = myui.TextInput(c, &s.stmt).FillWidth().Height(34).FontSize(12).
-				Placeholder("SELECT * FROM ...").
-				Label(a.t(Label_Field_SQLStatement))
-			return input
+			var editBtn myui.Element
+			field, editBtn, input = a.sqlQueryFieldFrame(c, "sql-statement", lucide.SquarePen, a.t(Label_Button_EditSQL), func() myui.Element {
+				return myui.TextInputBase(c, &s.stmt).FontSize(12).Grow(1).
+					Placeholder("SELECT * FROM ...").
+					Label(a.t(Label_Field_SQLStatement))
+			})
+			if editBtn.Clicked() {
+				a.openSQLStatementEditor()
+			} else if field.Clicked() {
+				input.Focus()
+			}
+			if input.Focused() {
+				field.Border(1, t.Accent)
+			}
+			return field
 		}).Grow(1).Shrink(1).MinWidth(t.Rem(14))
 
 		// The button group keeps its own width and is not compressed; when the window is too narrow, the statement input shrinks to make room.
@@ -335,7 +355,66 @@ func (a *App) sqlStatementInput(c *myui.Context) {
 	if input.Submitted() {
 		a.runSQL(true)
 	}
-	a.sqlCompletionField(c, "stmt", row, input, &s.stmt, len([]rune(s.stmt)))
+	a.sqlCompletionField(c, "stmt", field, input, &s.stmt, len([]rune(s.stmt)))
+}
+
+// openSQLStatementEditor opens the modal SQL editor with the statement formatted one clause per line.
+func (a *App) openSQLStatementEditor() {
+	e := &a.sql.stmtEditor
+	e.draft = formatSQLStatement(a.sql.stmt)
+	e.open = true
+	a.sql.complete.open = false
+}
+
+// applySQLStatementEditor collapses the edited statement back to the single-line statement bar and executes it.
+func (a *App) applySQLStatementEditor() {
+	e := &a.sql.stmtEditor
+	stmt := collapseSQLStatement(e.draft)
+	if stmt == "" {
+		return
+	}
+	a.sql.stmt = stmt
+	e.open = false
+	e.draft = ""
+	a.sqlEditorChanged()
+	a.runSQL(true)
+}
+
+// sqlStatementEditorDialog draws the modal SQL editor: a multiline monospace TextArea with Cancel / OK.
+func (a *App) sqlStatementEditorDialog(c *myui.Context) {
+	e := &a.sql.stmtEditor
+	if !e.open {
+		return
+	}
+	t := c.Theme()
+	dialogWidth := float32(720)
+	if w, _ := c.Size(); w > 120 && dialogWidth > w-80 {
+		dialogWidth = w - 80
+	}
+	myui.Modal(c, &e.open, func() {
+		myui.Column(c).Width(dialogWidth).Gap(10).Children(func() {
+			myui.Text(c, a.t(Label_Dialog_EditSQL)).FontSize(14).Bold()
+			area := myui.TextArea(c, &e.draft).Lines(8, 16).Font("monospace").FontSize(12).
+				FillWidth().Placeholder("SELECT * FROM ...").
+				Label(a.t(Label_Field_SQLStatement)).AutoFocus()
+			if area.Focused() {
+				area.Border(1, t.Accent)
+			}
+			myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+				myui.Spacer(c).Grow(1)
+				if myui.Button(c, a.t(Label_Button_Cancel)).Clicked() {
+					e.open = false
+					e.draft = ""
+				}
+				ok := myui.PrimaryButton(c, a.t(Label_Button_OK)).
+					Border(1, t.AccentPressed).
+					Disabled(strings.TrimSpace(e.draft) == "")
+				if ok.Clicked() {
+					a.applySQLStatementEditor()
+				}
+			})
+		})
+	})
 }
 
 // sqlAutoRefreshField renders the auto-refresh dropdown: off by default (0s), with preset intervals or

@@ -403,7 +403,7 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `appearance.go`：主题色调色板推导、明暗模式、字体/字重/行高/密度。
 - `motion.go`：动效时长与预设（`ElementTransition`/`ContentTransition`/`FollowAnimation`/绘制高亮），仅 paint-time，见 §9。
 - 页面文件：`dashboard.go`、`connections.go`、`logviewer.go`、`sqlexplorer.go`、`settings.go`、`protocols.go`、`variables.go`（PLC 变量页：浏览器式 tab 条、连接卡片、变量网格、防抖保存与切页 flush）、`variables_browse.go`（OPC UA 浏览弹窗：懒加载树、类型解析回填）；`settings.go` 内含通用 / 采集与存储 / SQL / 外观 / 关于五个分类，关于页展示版本与仓库链接。
-- SQL 子组件：`sqlfields.go`（字段多选 + 拖动排序：`fieldOrder` 是下拉与 SELECT 列表共用的列顺序，拖动经 `ListState.Reorder` 落地并即时重写语句；编辑器里手写的列顺序经 `parseSQLSelectState` 反填回下拉）、`sqlstatement.go`（语句构建/解析）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件）、`sqlpicker.go`（排序面板）、`sqlqueries.go`（保存/加载）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
+- SQL 子组件：`sqlfields.go`（字段多选 + 拖动排序：`fieldOrder` 是下拉与 SELECT 列表共用的列顺序，拖动经 `ListState.Reorder` 落地并即时重写语句；编辑器里手写的列顺序经 `parseSQLSelectState` 反填回下拉；触发框复用 `sqlpicker.go` 的复合框）、`sqlstatement.go`（语句构建/解析、子句换行格式化与单行折叠）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件：按 SQL 优先级解析 AND/OR 树，仅接受可无损扁平化的冗余括号，复杂分组解析失败回退）、`sqlpicker.go`（查询条复合框与排序面板）、`sqlqueries.go`（保存/加载/二次确认删除）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
 - 通用控件与格式化：`widgets.go`、`dataview.go`。
 - 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗；`motion_test.go` 覆盖页面/弹层/计数/日志跟随/变量高亮动效；`layout_width_test.go`、`table_layout_test.go`、`sqlfieldorder_test.go` 覆盖宽屏内容上限、表格布局与字段拖动排序。
 

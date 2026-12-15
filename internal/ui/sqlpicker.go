@@ -39,41 +39,56 @@ type sqlFieldPickerOptions struct {
 	Icon func() *myui.SVG
 }
 
+// sqlQueryFieldFrame builds the shared composite box used by the query bar controls (Fields / WHERE / ORDER BY):
+// a 34px high surface box with the same padding, radius, border, and leading 24x24 icon button.
+// buildContent draws the control inside the box; when icon is nil the box has no leading button.
+func (a *App) sqlQueryFieldFrame(c *myui.Context, key string, icon func() *myui.SVG, iconLabel string, buildContent func() myui.Element) (myui.Element, myui.Element, myui.Element) {
+	t := c.Theme()
+	field := myui.Row(c).Key(key).AlignItems(myui.Center).Gap(8).Height(34).
+		Padding(0, 6).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
+		Transition(motionColor)
+	var iconBtn, content myui.Element
+	field.Children(func() {
+		if icon != nil {
+			iconBtn = a.sqlFieldPickerButton(c, icon, iconLabel)
+		}
+		content = buildContent()
+	})
+	return field, iconBtn, content
+}
+
 // sqlQueryField builds the composite input box on the query bar, returning the outer box (completion overlay anchor),
 // the input, and the left button (an invalid element when not configured).
 func (a *App) sqlQueryField(c *myui.Context, opts sqlFieldPickerOptions) (myui.Element, myui.Element, myui.Element) {
 	s := &a.sql
 	t := c.Theme()
-	field := myui.Row(c).Key(opts.Key).AlignItems(myui.Center).Gap(8).Height(34).
-		Padding(0, 6).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
-		Transition(motionColor)
+	label := a.t(Label_Button_AdvancedFilter)
+	if opts.Picker == "order" {
+		label = a.t(Label_Section_SortPicker)
+	}
+	var iconFn func() *myui.SVG
+	if opts.Picker != "" && opts.Icon != nil {
+		iconFn = opts.Icon
+	}
+	field, icon, input := a.sqlQueryFieldFrame(c, opts.Key, iconFn, label, func() myui.Element {
+		return myui.TextInputBase(c, opts.Value).FontSize(12).Grow(1).
+			Placeholder(opts.Placeholder).Label(opts.Label)
+	})
 	if opts.Width > 0 {
 		field.Width(opts.Width)
 	}
-	var input, icon myui.Element
-	field.Children(func() {
-		if opts.Picker != "" && opts.Icon != nil {
-			label := a.t(Label_Button_AdvancedFilter)
-			if opts.Picker == "order" {
-				label = a.t(Label_Section_SortPicker)
+	if iconFn != nil && icon.Clicked() {
+		switch opts.Picker {
+		case "order":
+			if s.sortPicker.open {
+				s.sortPicker.open = false
+			} else {
+				a.openSQLSortPicker(*opts.Value)
 			}
-			icon = a.sqlFieldPickerButton(c, opts.Icon, label)
-			if icon.Clicked() {
-				switch opts.Picker {
-				case "order":
-					if s.sortPicker.open {
-						s.sortPicker.open = false
-					} else {
-						a.openSQLSortPicker(*opts.Value)
-					}
-				default:
-					a.openSQLFilter()
-				}
-			}
+		default:
+			a.openSQLFilter()
 		}
-		input = myui.TextInputBase(c, opts.Value).FontSize(12).Grow(1).
-			Placeholder(opts.Placeholder).Label(opts.Label)
-	})
+	}
 	// Highlight the border when the input is focused or the sort panel is open, consistent with the dbx query bar.
 	if input.Focused() || (opts.Picker == "order" && s.sortPicker.open) {
 		field.Border(1, t.Accent)

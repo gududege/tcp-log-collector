@@ -573,6 +573,13 @@ func (a *App) SavedQueries() []config.SavedQuery {
 	return a.cfg.SavedQueryList()
 }
 
+// DeleteSavedQuery removes a saved query by name and persists the change.
+func (a *App) DeleteSavedQuery(name string) error {
+	return a.applyConfig(func(c *config.App) error {
+		return c.RemoveSavedQuery(name)
+	})
+}
+
 // SetLanguage persists the UI language code (valid values come from the i18n
 // locale registry).
 func (a *App) SetLanguage(language string) error {

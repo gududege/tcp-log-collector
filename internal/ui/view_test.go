@@ -72,10 +72,12 @@ type fakeController struct {
 	autostart          bool
 	autostartSet       *bool
 
-	savedQueries  []SavedQuery
-	saveQueryErr  error
-	lastSavedName string
-	lastSavedSQL  string
+	savedQueries     []SavedQuery
+	saveQueryErr     error
+	deleteQueryErr   error
+	lastSavedName    string
+	lastSavedSQL     string
+	deletedQueryName string
 }
 
 func (f *fakeController) Status() Status {
@@ -225,6 +227,22 @@ func (f *fakeController) SavedQueries(ctx context.Context) ([]SavedQuery, error)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]SavedQuery(nil), f.savedQueries...), nil
+}
+
+func (f *fakeController) DeleteSavedQuery(ctx context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleteQueryErr != nil {
+		return f.deleteQueryErr
+	}
+	for i, q := range f.savedQueries {
+		if strings.EqualFold(q.Name, name) {
+			f.savedQueries = append(f.savedQueries[:i], f.savedQueries[i+1:]...)
+			f.deletedQueryName = name
+			return nil
+		}
+	}
+	return errors.New("saved query not found")
 }
 
 func (f *fakeController) Settings() Settings {
@@ -1230,6 +1248,68 @@ func TestSQLFilterDialogAddsRuleAndValidates(t *testing.T) {
 	}
 }
 
+func TestSQLStatementEditorDialog(t *testing.T) {
+	f := &fakeController{
+		status: Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
+		files:  []DBFile{{Name: "logs_20261105_100000.db"}},
+	}
+	app, tt, sched := newUIForTest(t, f)
+	tt.Frame()
+	if err := tt.Click("SQL 查询"); err != nil {
+		t.Fatalf("Click SQL Explorer: %v", err)
+	}
+	pump(t, tt, sched, "load columns", func() bool { return len(app.sql.columns) > 0 })
+	original := app.sql.stmt
+
+	// The button left of the statement opens a modal with one main clause per line.
+	if err := tt.Click("编辑 SQL"); err != nil {
+		t.Fatalf("Click edit SQL: %v", err)
+	}
+	tt.Frame()
+	e := &app.sql.stmtEditor
+	if !e.open {
+		t.Fatalf("SQL editor dialog did not open")
+	}
+	wantDraft := "SELECT *\nFROM \"protocol_csv_ascii\"\nORDER BY id DESC\nLIMIT 100\nOFFSET 0"
+	if e.draft != wantDraft {
+		t.Errorf("initial draft =\n%q\nwant\n%q", e.draft, wantDraft)
+	}
+	if !tt.HasText("编辑 SQL 语句") {
+		t.Errorf("dialog title not shown: %v", tt.Texts())
+	}
+
+	// Cancel closes the dialog and leaves the statement unchanged.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("Click cancel: %v", err)
+	}
+	tt.Frame()
+	if e.open || app.sql.stmt != original {
+		t.Errorf("cancel should close and keep the statement: open=%v stmt=%q", e.open, app.sql.stmt)
+	}
+
+	// Editing and confirming collapses the draft to one line and applies it.
+	if err := tt.Click("编辑 SQL"); err != nil {
+		t.Fatalf("Click edit SQL again: %v", err)
+	}
+	tt.Frame()
+	e.draft = "SELECT id\nFROM \"protocol_csv_ascii\"\nWHERE id > 1\nLIMIT 10"
+	tt.Frame()
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("Click OK: %v", err)
+	}
+	pump(t, tt, sched, "apply SQL editor", func() bool { return !app.sql.stmtEditor.open && !app.sql.running })
+	const wantBase = `SELECT id FROM "protocol_csv_ascii" WHERE id > 1`
+	if app.sql.baseStmt != wantBase {
+		t.Errorf("baseStmt = %q, want %q", app.sql.baseStmt, wantBase)
+	}
+	if app.sql.where != "id > 1" || app.sql.limitApplied != 10 {
+		t.Errorf("query bar not synced: where=%q limit=%d", app.sql.where, app.sql.limitApplied)
+	}
+	if !strings.HasPrefix(app.sql.stmt, wantBase) || !strings.Contains(app.sql.stmt, "LIMIT 10 OFFSET 0") {
+		t.Errorf("statement after apply = %q", app.sql.stmt)
+	}
+}
+
 func TestSQLSaveQueryDialog(t *testing.T) {
 	f := &fakeController{
 		status: Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
@@ -1340,6 +1420,63 @@ func TestSQLLoadSavedQuery(t *testing.T) {
 	}
 	if tt.HasText("已保存的查询") {
 		t.Errorf("the menu should close after loading")
+	}
+}
+
+func TestSQLDeleteSavedQueryConfirmation(t *testing.T) {
+	const saved = "SELECT * FROM protocol_csv_ascii WHERE event_level = 'Warn'"
+	f := &fakeController{
+		status:       Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
+		files:        []DBFile{{Name: "logs_20261105_100000.db"}},
+		savedQueries: []SavedQuery{{Name: "Warnings", SQL: saved}},
+	}
+	app, tt, sched := newUIForTest(t, f)
+	tt.Frame()
+	if err := tt.Click("SQL 查询"); err != nil {
+		t.Fatalf("Click SQL Explorer: %v", err)
+	}
+	pump(t, tt, sched, "load columns", func() bool { return len(app.sql.columns) > 0 })
+
+	if err := tt.Click("加载"); err != nil {
+		t.Fatalf("Click load: %v", err)
+	}
+	pump(t, tt, sched, "saved query list", func() bool { return tt.HasText("Warnings") })
+
+	// Clicking the delete symbol asks for confirmation; canceling keeps the query.
+	if err := tt.Click("删除查询"); err != nil {
+		t.Fatalf("Click delete query: %v", err)
+	}
+	tt.Frame()
+	if !app.sql.queries.deleteOpen || !tt.HasText("确定删除查询「Warnings」？此操作不可撤销。") {
+		t.Fatalf("delete confirmation dialog was not shown: %v", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("Click cancel: %v", err)
+	}
+	tt.Frame()
+	if app.sql.queries.deleteOpen || f.deletedQueryName != "" {
+		t.Errorf("cancel should keep the query: open=%v deleted=%q", app.sql.queries.deleteOpen, f.deletedQueryName)
+	}
+
+	// Confirming deletes the query and updates the cached list.
+	if err := tt.Click("加载"); err != nil {
+		t.Fatalf("Click load again: %v", err)
+	}
+	pump(t, tt, sched, "saved query list again", func() bool { return tt.HasText("Warnings") })
+	if err := tt.Click("删除查询"); err != nil {
+		t.Fatalf("Click delete query again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("Click delete: %v", err)
+	}
+	pump(t, tt, sched, "delete saved query", func() bool { return f.deletedQueryName == "Warnings" })
+	tt.Frame()
+	if len(app.sql.queries.saved) != 0 {
+		t.Errorf("cached saved queries = %+v, want empty", app.sql.queries.saved)
+	}
+	if !tt.HasText("已删除查询「Warnings」") {
+		t.Errorf("delete toast was not shown: %v", tt.Texts())
 	}
 }
 

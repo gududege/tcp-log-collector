@@ -313,13 +313,28 @@ func TestBackendSavedQueries(t *testing.T) {
 		t.Fatalf("duplicate name should return ErrQueryExists, got %v", err)
 	}
 
+	// Deleting is case-insensitive and removes the query from the list and config.json.
+	if err := b.DeleteSavedQuery(ctx, "recent"); err != nil {
+		t.Fatalf("DeleteSavedQuery: %v", err)
+	}
+	list, err = b.SavedQueries(ctx)
+	if err != nil {
+		t.Fatalf("SavedQueries after delete: %v", err)
+	}
+	if len(list) != 1 || list[0].Name != "All rows" {
+		t.Errorf("unexpected saved queries after delete: %+v", list)
+	}
+	if err := b.DeleteSavedQuery(ctx, "missing"); err == nil {
+		t.Errorf("deleting a missing query should return an error")
+	}
+
 	// Saved queries go into the single config.json; there is no separate queries.db anymore.
 	cfg, _, err := config.Load(a.Paths().ConfigFile)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	if len(cfg.SavedQueries) != 2 {
-		t.Errorf("saved query count in config.json = %d, want 2", len(cfg.SavedQueries))
+	if len(cfg.SavedQueries) != 1 || cfg.SavedQueries[0].Name != "All rows" {
+		t.Errorf("saved query count in config.json = %d (%+v), want only All rows", len(cfg.SavedQueries), cfg.SavedQueries)
 	}
 	for _, p := range []string{
 		filepath.Join(a.RootDir(), "queries.db"),

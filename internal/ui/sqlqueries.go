@@ -8,6 +8,7 @@ import (
 	"time"
 
 	myui "github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"tcp-log-collector/internal/config"
 )
@@ -25,6 +26,10 @@ type sqlQueriesState struct {
 	loadFetched bool
 	loadErr     string
 	saved       []SavedQuery
+
+	deleteOpen bool
+	deleteName string
+	deleting   bool
 
 	exportOpen bool
 }
@@ -168,8 +173,8 @@ func (a *App) refreshSavedQueries() {
 	}()
 }
 
-// sqlLoadButton draws the "Load query" menu button: the menu is drawn by MyGo,
-// and saved queries are fetched on demand when it opens.
+// sqlLoadButton draws the "Load query" button and its popover list: the list is fetched on demand
+// when the popover opens, and each query row has a trailing delete button with a confirmation dialog.
 func (a *App) sqlLoadButton(c *myui.Context) {
 	s := &a.sql
 	q := &s.queries
@@ -178,33 +183,128 @@ func (a *App) sqlLoadButton(c *myui.Context) {
 			a.refreshSavedQueries()
 		}
 	} else {
-		// Allow refetching the next time the menu opens after it closes, avoiding a stale list.
+		// Allow refetching the next time the popover opens after it closes, avoiding a stale list.
 		q.loadFetched = false
 	}
 
-	// Keep the button enabled: switching it to Disabled while the menu is open makes the native menu button
-	// consider the anchor unavailable and collapse the menu (repeated clicks during loading are deduplicated
-	// by refreshSavedQueries).
+	t := c.Theme()
 	btn := myui.ButtonBase(c).Label(a.t(Label_Button_LoadQuery)).
-		Padding(c.Theme().Space(1.5), c.Theme().Space(2.5)).Radius(c.Theme().Radius)
+		Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)
 	styleActionButton(c, btn)
 	btn.Children(func() { myui.Text(c, a.t(Label_Button_LoadQuery)) })
-	btn.PopoverMenuButton(func(m *myui.Menu) {
-		switch {
-		case q.loadLoading && len(q.saved) == 0:
-			m.Item(a.t(Hint_Loading)).Disabled(true)
-		case q.loadErr != "":
-			m.Item(q.loadErr).Disabled(true)
-		case len(q.saved) == 0:
-			m.Item(a.t(Hint_NoSavedQueries)).Disabled(true)
-		default:
+	if btn.Clicked() {
+		q.loadOpen = !q.loadOpen
+	}
+
+	panel := myui.PopoverBase(c, btn, &q.loadOpen, func(panel myui.Element) {
+		panel.MinWidth(300).MaxWidth(420).Padding(10).
+			Background(t.Surface).Border(1, t.Border).Radius(t.Radius+2).
+			Shadow(0, 8, 24, 0, myui.RGBA(0, 0, 0, 0.18))
+		myui.Column(c).Gap(8).Children(func() {
+			switch {
+			case q.loadLoading && len(q.saved) == 0:
+				mutedText(c, a.t(Hint_Loading)).FontSize(11)
+			case q.loadErr != "":
+				myui.Text(c, q.loadErr).FontSize(11).TextColor(t.Danger).Wrap()
+			case len(q.saved) == 0:
+				mutedText(c, a.t(Hint_NoSavedQueries)).FontSize(11)
+			default:
+				myui.Scroll(c).FillWidth().MaxHeight(320).Children(func() {
+					myui.Column(c).Gap(t.Space(0.5)).Children(func() {
+						for _, item := range q.saved {
+							a.sqlLoadQueryRow(c, item)
+						}
+					})
+				})
+			}
+		})
+	})
+	panel.AttachedOrigin().Transition(motionPop)
+	if panel.Dismissed() {
+		q.loadOpen = false
+	}
+}
+
+// sqlLoadQueryRow draws one saved query row: the name loads the query and the trailing trash
+// icon asks for confirmation before deleting it.
+func (a *App) sqlLoadQueryRow(c *myui.Context, item SavedQuery) {
+	t := c.Theme()
+	q := &a.sql.queries
+	myui.Row(c).FillWidth().AlignItems(myui.Center).Gap(t.Space(1)).Children(func() {
+		name := myui.ButtonBase(c).Label(item.Name).Grow(1).Shrink(1).
+			Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius).Transition(motionColor)
+		if name.Hovered() {
+			name.Background(t.SurfaceHover)
+		}
+		if name.Clicked() {
+			a.loadSavedQuery(item)
+		}
+		name.Children(func() {
+			myui.Text(c, item.Name).Grow(1).Shrink(1).SingleLine().
+				TruncateMiddle().TextColor(t.Text).TextAlign(myui.Start)
+		})
+
+		delLabel := a.t(Label_Button_DeleteQuery)
+		del := myui.ButtonBase(c).Label(delLabel).Tooltip(delLabel).
+			Padding(t.Space(1), t.Space(1.25)).Radius(t.Radius).Transition(motionColor)
+		if del.Hovered() {
+			del.Background(t.SurfaceHover)
+		}
+		if del.Clicked() {
+			q.deleteName = item.Name
+			q.deleteOpen = true
+			q.loadOpen = false
+		}
+		del.Children(func() {
+			myui.Icon(c, lucide.Trash()).Size(14, 14).TextColor(t.TextMuted)
+		})
+	})
+}
+
+// sqlDeleteQueryDialog shows the confirmation dialog for deleting a saved query.
+func (a *App) sqlDeleteQueryDialog(c *myui.Context) {
+	q := &a.sql.queries
+	if !q.deleteOpen {
+		return
+	}
+	if myui.AlertDialog(c, &q.deleteOpen,
+		a.t(Label_Dialog_DeleteQuery),
+		fmt.Sprintf(a.t(Msg_ConfirmDeleteQuery), q.deleteName),
+		a.t(Label_Button_Cancel),
+		a.t(Label_Button_Delete),
+	) == 1 {
+		a.applyDeleteSavedQuery(q.deleteName)
+	}
+}
+
+// applyDeleteSavedQuery deletes a saved query asynchronously and updates the cached list.
+func (a *App) applyDeleteSavedQuery(name string) {
+	q := &a.sql.queries
+	name = strings.TrimSpace(name)
+	if q.deleting || name == "" {
+		return
+	}
+	q.deleting = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sqlQueryTimeout)
+		defer cancel()
+		err := a.ctrl.DeleteSavedQuery(ctx, name)
+		a.runUI(func() {
+			q.deleting = false
+			if err != nil {
+				a.setToast(fmt.Sprintf(a.t(Msg_QueryDeleteFailed), err.Error()))
+				return
+			}
+			kept := make([]SavedQuery, 0, len(q.saved))
 			for _, item := range q.saved {
-				if m.Item(item.Name).Chosen() {
-					a.loadSavedQuery(item)
+				if !strings.EqualFold(item.Name, name) {
+					kept = append(kept, item)
 				}
 			}
-		}
-	}, myui.PopoverMenuButtonOptions{Open: &q.loadOpen, At: myui.AnchorBottomStart, Self: myui.AnchorTopStart})
+			q.saved = kept
+			a.setToast(fmt.Sprintf(a.t(Msg_QueryDeleted), name))
+		})
+	}()
 }
 
 // loadSavedQuery puts the saved SQL into the editor and syncs the query bar and results (auto-executes).

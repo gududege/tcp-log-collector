@@ -238,6 +238,17 @@ func (b *Backend) SavedQueries(ctx context.Context) ([]SavedQuery, error) {
 	return out, nil
 }
 
+// DeleteSavedQuery removes a saved query by name from config.json.
+func (b *Backend) DeleteSavedQuery(ctx context.Context, name string) error {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return errors.New("controller stopped")
+	}
+	return b.app.DeleteSavedQuery(name)
+}
+
 // resolveDB resolves a file name to an absolute path under the data directory.
 func (b *Backend) resolveDB(file string) (string, error) {
 	if file != "" {

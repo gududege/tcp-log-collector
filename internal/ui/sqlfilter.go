@@ -262,102 +262,268 @@ func buildWhereFromRules(rules []*sqlFilterRule) (string, int, sqlFilterProblem)
 	return strings.Join(parts, " "), -1, sqlFilterOK
 }
 
-// parseWhereToRules tries to parse a WHERE expression into rules; returns false on failure.
+// whereRuleParser parses a WHERE expression into flat rules. It works on the position-preserving
+// tokens from sqlScanTokens so values keep their original text.
+type whereRuleParser struct {
+	src    string
+	tokens []sqlToken
+	pos    int
+	cols   []TableColumn
+}
+
+// whereNodeKind is a node of the parsed AND/OR tree used to check whether parentheses can be flattened.
+type whereNodeKind uint8
+
+const (
+	whereNodeRule whereNodeKind = iota
+	whereNodeAnd
+	whereNodeOr
+)
+
+type whereNode struct {
+	kind     whereNodeKind
+	rule     *sqlFilterRule
+	children []*whereNode
+}
+
+// parseWhereToRules parses a WHERE expression into flat rules. Parentheses are removed only when doing so
+// keeps the AND/OR meaning unchanged; expressions whose grouping cannot be represented as a flat rule list
+// (for example (a OR b) AND c) return false so the filter dialog falls back instead of misparsing them.
 func parseWhereToRules(expr string, cols []TableColumn) ([]*sqlFilterRule, bool) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return nil, true
 	}
-	chunks, joins := splitWhereGroups(expr)
-	if len(chunks) == 0 {
+	p := &whereRuleParser{src: expr, tokens: sqlScanTokens(expr), cols: cols}
+	node, ok := p.parseOr()
+	if !ok || node == nil || p.pos != len(p.tokens) {
 		return nil, false
 	}
-	rules := make([]*sqlFilterRule, 0, len(chunks))
-	for i, chunk := range chunks {
-		tokens := sqlTokenize(chunk)
-		if len(tokens) < 2 {
-			return nil, false
-		}
-		col := sqlColumnByName(cols, tokens[0])
-		if col == "" {
-			return nil, false
-		}
-		op, n := sqlMatchOperator(tokens[1:])
-		if n == 0 {
-			return nil, false
-		}
-		join := "AND"
-		if i > 0 && i-1 < len(joins) {
-			join = joins[i-1]
-		}
-		rules = append(rules, &sqlFilterRule{
-			Column: col,
-			Op:     op,
-			Value:  strings.Join(tokens[1+n:], " "),
-			Join:   join,
-		})
+	rules, ok := flattenWhereNode(node)
+	if !ok || len(rules) == 0 {
+		return nil, false
 	}
 	return rules, true
 }
 
-// splitWhereGroups splits the expression at the top level (outside quotes and parentheses) by AND/OR.
-// The returned joins[i] connects chunks[i] and chunks[i+1].
-func splitWhereGroups(expr string) ([]string, []string) {
-	var chunks, joins []string
-	depth := 0
-	var quote byte
-	start := 0
-	for i := 0; i < len(expr); {
-		ch := expr[i]
-		if quote != 0 {
-			if ch == quote {
-				if quote == '\'' && i+1 < len(expr) && expr[i+1] == '\'' {
-					i += 2
-					continue
-				}
-				quote = 0
-			}
-			i++
-			continue
-		}
-		switch ch {
-		case '\'', '"':
-			quote = ch
-			i++
-			continue
-		case '(':
-			depth++
-			i++
-			continue
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-			i++
-			continue
-		}
-		if depth == 0 {
-			for _, kw := range []string{"AND", "OR"} {
-				end := i + len(kw)
-				if end > len(expr) || !strings.EqualFold(expr[i:end], kw) {
-					continue
-				}
-				beforeOK := i == 0 || isSQLSpace(expr[i-1]) || expr[i-1] == '('
-				afterOK := end == len(expr) || isSQLSpace(expr[end]) || expr[end] == '('
-				if beforeOK && afterOK {
-					chunks = append(chunks, strings.TrimSpace(expr[start:i]))
-					joins = append(joins, strings.ToUpper(kw))
-					i = end
-					start = i
-					goto next
-				}
-			}
-		}
-		i++
-	next:
+// parseOr parses an OR-separated sequence (lowest precedence).
+func (p *whereRuleParser) parseOr() (*whereNode, bool) {
+	left, ok := p.parseAnd()
+	if !ok {
+		return nil, false
 	}
-	chunks = append(chunks, strings.TrimSpace(expr[start:]))
-	return chunks, joins
+	children := []*whereNode{left}
+	for p.isWhereConnector("OR") {
+		p.pos++
+		right, ok := p.parseAnd()
+		if !ok {
+			return nil, false
+		}
+		children = append(children, right)
+	}
+	if len(children) == 1 {
+		return left, true
+	}
+	return &whereNode{kind: whereNodeOr, children: children}, true
+}
+
+// parseAnd parses an AND-separated sequence (higher precedence than OR).
+func (p *whereRuleParser) parseAnd() (*whereNode, bool) {
+	left, ok := p.parsePrimary()
+	if !ok {
+		return nil, false
+	}
+	children := []*whereNode{left}
+	for p.isWhereConnector("AND") {
+		p.pos++
+		right, ok := p.parsePrimary()
+		if !ok {
+			return nil, false
+		}
+		children = append(children, right)
+	}
+	if len(children) == 1 {
+		return left, true
+	}
+	return &whereNode{kind: whereNodeAnd, children: children}, true
+}
+
+// parsePrimary parses a parenthesized group or a single condition.
+func (p *whereRuleParser) parsePrimary() (*whereNode, bool) {
+	if p.pos >= len(p.tokens) {
+		return nil, false
+	}
+	if p.tokens[p.pos].Text == "(" {
+		p.pos++
+		inner, ok := p.parseOr()
+		if !ok || p.pos >= len(p.tokens) || p.tokens[p.pos].Text != ")" {
+			return nil, false
+		}
+		p.pos++
+		return inner, true
+	}
+	rule, ok := p.parseRule()
+	if !ok {
+		return nil, false
+	}
+	return &whereNode{kind: whereNodeRule, rule: rule}, true
+}
+
+// isWhereConnector reports whether the next token is the given AND/OR connector.
+func (p *whereRuleParser) isWhereConnector(word string) bool {
+	if p.pos >= len(p.tokens) {
+		return false
+	}
+	tok := p.tokens[p.pos]
+	return !tok.Quoted && strings.EqualFold(tok.Text, word)
+}
+
+// flattenWhereNode flattens the AND/OR tree into ordered rules. An OR group directly inside an AND
+// cannot be flattened because removing its parentheses would change operator precedence.
+func flattenWhereNode(n *whereNode) ([]*sqlFilterRule, bool) {
+	if n == nil {
+		return nil, false
+	}
+	switch n.kind {
+	case whereNodeRule:
+		if n.rule == nil {
+			return nil, false
+		}
+		n.rule.Join = ""
+		return []*sqlFilterRule{n.rule}, true
+	case whereNodeAnd, whereNodeOr:
+		join := "AND"
+		if n.kind == whereNodeOr {
+			join = "OR"
+		}
+		var out []*sqlFilterRule
+		for _, ch := range n.children {
+			if ch == nil {
+				return nil, false
+			}
+			if n.kind == whereNodeAnd && ch.kind == whereNodeOr {
+				return nil, false
+			}
+			rules, ok := flattenWhereNode(ch)
+			if !ok || len(rules) == 0 {
+				return nil, false
+			}
+			if len(out) == 0 {
+				rules[0].Join = ""
+			} else {
+				rules[0].Join = join
+			}
+			out = append(out, rules...)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// parseRule parses one simple condition: column, operator, and (unless IS NULL / IS NOT NULL) value.
+func (p *whereRuleParser) parseRule() (*sqlFilterRule, bool) {
+	if p.pos >= len(p.tokens) {
+		return nil, false
+	}
+	tok := p.tokens[p.pos]
+	if tok.Text == "(" || tok.Text == ")" || tok.Text == "," {
+		return nil, false
+	}
+	if tok.Quoted && !strings.HasPrefix(tok.Text, `"`) {
+		return nil, false
+	}
+	col := sqlColumnByName(p.cols, tok.Text)
+	if col == "" {
+		return nil, false
+	}
+	p.pos++
+	if p.pos >= len(p.tokens) {
+		return nil, false
+	}
+	rest := make([]string, 0, len(p.tokens)-p.pos)
+	for _, t := range p.tokens[p.pos:] {
+		rest = append(rest, t.Text)
+	}
+	op, n := sqlMatchOperator(rest)
+	if n == 0 {
+		return nil, false
+	}
+	p.pos += n
+	rule := &sqlFilterRule{Column: col, Op: op}
+	if !needsSQLFilterValue(op) {
+		return rule, true
+	}
+	if op == "BETWEEN" {
+		start, _, ok := p.parseValueSpan()
+		if !ok {
+			return nil, false
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos].Quoted || !strings.EqualFold(p.tokens[p.pos].Text, "AND") {
+			return nil, false
+		}
+		p.pos++
+		_, end, ok := p.parseValueSpan()
+		if !ok {
+			return nil, false
+		}
+		rule.Value = strings.TrimSpace(p.src[start:end])
+		return rule, true
+	}
+	start, end, ok := p.parseValueSpan()
+	if !ok {
+		return nil, false
+	}
+	rule.Value = strings.TrimSpace(p.src[start:end])
+	return rule, true
+}
+
+// parseValueSpan consumes one condition value (a single token, a parenthesized list, or a call expression)
+// and returns its byte span in the source; it stops before a top-level AND/OR or the closing ')' of a group.
+func (p *whereRuleParser) parseValueSpan() (start, end int, ok bool) {
+	if p.pos >= len(p.tokens) {
+		return 0, 0, false
+	}
+	first := p.tokens[p.pos]
+	if first.Text == ")" || first.Text == "," {
+		return 0, 0, false
+	}
+	if !first.Quoted && (strings.EqualFold(first.Text, "AND") || strings.EqualFold(first.Text, "OR")) {
+		return 0, 0, false
+	}
+	start = first.Start
+	end = first.End
+	depth := 0
+	consumed := 0
+	for p.pos < len(p.tokens) {
+		tok := p.tokens[p.pos]
+		if depth == 0 && consumed > 0 {
+			if tok.Text == ")" {
+				break
+			}
+			if !tok.Quoted && (strings.EqualFold(tok.Text, "AND") || strings.EqualFold(tok.Text, "OR")) {
+				break
+			}
+		}
+		switch tok.Text {
+		case "(":
+			depth++
+		case ")":
+			if depth == 0 {
+				return 0, 0, false
+			}
+			depth--
+		}
+		p.pos++
+		consumed++
+		end = tok.End
+		if tok.Text == ")" && depth == 0 {
+			break
+		}
+	}
+	if consumed == 0 || depth != 0 {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 // sqlFilterLiteral converts a user-entered value into a SQL literal: values already quoted, numeric, NULL, or parenthesized are used as-is.

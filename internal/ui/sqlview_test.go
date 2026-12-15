@@ -220,6 +220,123 @@ func TestBuildWhereFromRules(t *testing.T) {
 	}
 }
 
+func TestParseWhereToRulesParentheses(t *testing.T) {
+	cols := testSQLColumns()
+	// Redundant parentheses are flattened losslessly; the result serializes without them.
+	cases := []struct{ expr, want string }{
+		{"(object = 'PLC1')", "object = 'PLC1'"},
+		{"(object = 'PLC1') AND (event_level = 'Warn')", "object = 'PLC1' AND event_level = 'Warn'"},
+		{"(object = 'PLC1' OR id >= 3)", "object = 'PLC1' OR id >= 3"},
+		{"((object = 'PLC1' AND id >= 3) OR event_level = 'Warn')", "object = 'PLC1' AND id >= 3 OR event_level = 'Warn'"},
+		{"(id BETWEEN 1 AND 5) AND object = 'PLC1'", "id BETWEEN 1 AND 5 AND object = 'PLC1'"},
+		{"(object IN ('PLC1','PLC2')) OR id < 10", "object IN ('PLC1','PLC2') OR id < 10"},
+		{"object = 'PLC1' OR (id >= 3 AND event_level = 'Warn')", "object = 'PLC1' OR id >= 3 AND event_level = 'Warn'"},
+	}
+	for _, tc := range cases {
+		rules, ok := parseWhereToRules(tc.expr, cols)
+		if !ok {
+			t.Errorf("parse failed for parenthesized WHERE %q", tc.expr)
+			continue
+		}
+		back, bad, problem := buildWhereFromRules(rules)
+		if problem != sqlFilterOK || bad != -1 || back != tc.want {
+			t.Errorf("flatten mismatch:\n got %q (problem %v/%d)\nwant %q", back, problem, bad, tc.want)
+		}
+	}
+
+	// Parentheses that determine an OR group inside AND cannot be flattened; the parser declines them.
+	for _, expr := range []string{
+		"(object = 'PLC1' OR event_level = 'Warn') AND description = 'NULL'",
+		"object = 'PLC1' AND (id >= 3 OR event_level = 'Warn')",
+		"object = 'PLC1' OR (id >= 3 OR event_level = 'Warn') AND description = 'x'",
+	} {
+		if _, ok := parseWhereToRules(expr, cols); ok {
+			t.Errorf("non-flattenable grouping %q should not parse", expr)
+		}
+	}
+
+	for _, expr := range []string{
+		"(object = 'PLC1'",
+		"object = 'PLC1')",
+		"()",
+		"(object = 'PLC1') AND",
+		"object = 'PLC1' AND ()",
+	} {
+		if _, ok := parseWhereToRules(expr, cols); ok {
+			t.Errorf("malformed WHERE %q should not parse", expr)
+		}
+	}
+}
+
+func TestOpenSQLFilterParsesParenthesizedWhere(t *testing.T) {
+	app := &App{sql: sqlExplorerState{
+		where:   "(object = 'PLC1') OR (id >= 3)",
+		columns: testSQLColumns(),
+	}}
+	app.openSQLFilter()
+	f := &app.sql.filter
+	if !f.open || len(f.rules) != 2 {
+		t.Fatalf("openSQLFilter rules = %d, want 2", len(f.rules))
+	}
+	if f.rules[0].Join != "" || f.rules[1].Join != "OR" {
+		t.Errorf("unexpected connectors: %+v", f.rules)
+	}
+	expr, bad, problem := buildWhereFromRules(f.rules)
+	if problem != sqlFilterOK || bad != -1 || expr != "object = 'PLC1' OR id >= 3" {
+		t.Errorf("flattened WHERE = %q (problem %v/%d)", expr, problem, bad)
+	}
+
+	// Complex grouping does not flatten: the dialog falls back to one blank default rule.
+	app.sql.where = "(object = 'PLC1' OR id >= 3) AND event_level = 'Warn'"
+	app.openSQLFilter()
+	if len(f.rules) != 1 || f.rules[0].Column != "id" || f.rules[0].Op != "=" {
+		t.Errorf("complex grouping should fall back to a blank rule, got %+v", f.rules)
+	}
+}
+
+func TestFormatSQLStatement(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{`SELECT * FROM "logs_a"`, "SELECT *\nFROM \"logs_a\""},
+		{
+			`SELECT * FROM "logs_a" WHERE event_level = 'Warn' AND id > 10 ORDER BY id DESC LIMIT 100 OFFSET 0`,
+			"SELECT *\nFROM \"logs_a\"\nWHERE event_level = 'Warn' AND id > 10\nORDER BY id DESC\nLIMIT 100\nOFFSET 0",
+		},
+		{
+			`select id, object from "logs_a" where id in (1,2) order by id desc`,
+			"SELECT id, object\nFROM \"logs_a\"\nWHERE id in (1, 2)\nORDER BY id desc",
+		},
+		{
+			"SELECT *\n  FROM t\n  WHERE a = 'x  y'",
+			"SELECT *\nFROM t\nWHERE a = 'x  y'",
+		},
+	}
+	for _, tc := range cases {
+		if got := formatSQLStatement(tc.in); got != tc.want {
+			t.Errorf("formatSQLStatement(%q):\n got %q\nwant %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestCollapseSQLStatement(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{
+			"SELECT *\nFROM \"logs_a\"\nWHERE a = 'x  y'\nORDER BY id DESC\nLIMIT 100\nOFFSET 0",
+			`SELECT * FROM "logs_a" WHERE a = 'x  y' ORDER BY id DESC LIMIT 100 OFFSET 0`,
+		},
+		{
+			"SELECT date(receive_time) FROM t WHERE a IN (1,2) AND b = 3",
+			"SELECT date(receive_time) FROM t WHERE a IN (1, 2) AND b = 3",
+		},
+	}
+	for _, tc := range cases {
+		if got := collapseSQLStatement(tc.in); got != tc.want {
+			t.Errorf("collapseSQLStatement(%q):\n got %q\nwant %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestParseWhereToRules(t *testing.T) {
 	cols := testSQLColumns()
 	expr := "object = 'PLC1' AND event_level = 'Warn' OR id >= 3"

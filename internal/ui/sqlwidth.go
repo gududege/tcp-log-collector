@@ -36,6 +36,27 @@ func (a *App) sqlTextWidth(c *myui.Context, text string, size float32, weight in
 	return w
 }
 
+// sqlResultRowHeight is the compact height of one SQL result row: one measured line of cell text
+// (honoring the configured line-height multiplier) plus a little breathing room. Setting the
+// table's RowHeight makes mygo drop the native vertical cell padding and use this exact height,
+// so the result grid fits more rows while the header keeps its native height.
+func (a *App) sqlResultRowHeight(c *myui.Context) float32 {
+	t := c.Theme()
+	prefs := a.currentUIPreferences()
+	span := myui.Span{Text: "Ag", Size: t.FontSize, Weight: prefs.FontWeight}
+	if t.Font != "" {
+		span.Font = t.Font
+	}
+	_, h := c.MeasureText(0, span)
+	if prefs.LineHeight > 0 {
+		h = t.FontSize * prefs.LineHeight
+	}
+	if h <= 0 {
+		h = t.FontSize
+	}
+	return h + t.Space(1)
+}
+
 // sqlHeaderWidth is the width a column's header needs to show all of its title: the cell padding,
 // the key icon, the name, the type and the menu button, with the gaps between them.
 func (a *App) sqlHeaderWidth(c *myui.Context, name, typ string) float32 {
@@ -56,7 +77,7 @@ func (a *App) sqlHeaderWidth(c *myui.Context, name, typ string) float32 {
 // sqlRowNumberColumnWidth sizes the "#" column for the widest row number of the current page, so
 // the numbering never truncates while paging through a large result.
 func (a *App) sqlRowNumberColumnWidth(c *myui.Context) float32 {
-	s := &a.sql
+	s := a.activeSQLTab()
 	t := c.Theme()
 	digits := 1
 	if last := int64(s.result.Page-1)*int64(s.result.PageSize) + int64(len(s.result.Rows)); last > 0 {
@@ -79,6 +100,7 @@ func (a *App) sqlRowNumberColumnWidth(c *myui.Context) float32 {
 // number. Measurements are cached per column and font metrics, so a frame costs one lookup each.
 func (a *App) refreshSQLColumnWidths(c *myui.Context) {
 	s := &a.sql
+	tab := a.activeSQLTab()
 	t := c.Theme()
 	prefs := a.currentUIPreferences()
 	key := fmt.Sprintf("%s|%.2f|%.2f|%d|%v", t.Font, t.FontSize, t.Spacing, prefs.FontWeight, prefs.TabularNumbers)
@@ -87,10 +109,10 @@ func (a *App) refreshSQLColumnWidths(c *myui.Context) {
 		s.headerWidths = nil
 	}
 	if s.headerWidths == nil {
-		s.headerWidths = make(map[string]float32, len(s.result.Columns))
+		s.headerWidths = make(map[string]float32, len(tab.result.Columns))
 	}
-	s.colWidths = s.colWidths[:0]
-	for _, col := range s.result.Columns {
+	tab.colWidths = tab.colWidths[:0]
+	for _, col := range tab.result.Columns {
 		cacheKey := col.Name + "\x00" + col.Type
 		w, ok := s.headerWidths[cacheKey]
 		if !ok {
@@ -100,16 +122,16 @@ func (a *App) refreshSQLColumnWidths(c *myui.Context) {
 		if w < sqlColumnMinWidth {
 			w = sqlColumnMinWidth
 		}
-		s.colWidths = append(s.colWidths, w)
+		tab.colWidths = append(tab.colWidths, w)
 	}
-	s.rowNumberWidth = a.sqlRowNumberColumnWidth(c)
+	tab.rowNumberWidth = a.sqlRowNumberColumnWidth(c)
 }
 
 // sqlColumnDefaultWidth is one column's measured header width, or the fallback for a table built
 // without a theme.
 func (a *App) sqlColumnDefaultWidth(i int) float32 {
-	if s := &a.sql; i >= 0 && i < len(s.colWidths) && s.colWidths[i] > 0 {
-		return s.colWidths[i]
+	if tab := a.activeSQLTab(); i >= 0 && i < len(tab.colWidths) && tab.colWidths[i] > 0 {
+		return tab.colWidths[i]
 	}
 	return sqlColumnWidth
 }
@@ -127,7 +149,7 @@ func sqlColumnsKey(cols []QueryColumn) string {
 // snapshotSQLWidths records the table's widths for the next frame's fit detection. Programmatic
 // width changes do not report themselves, so the app compares its own snapshots.
 func (a *App) snapshotSQLWidths() {
-	s := &a.sql
+	s := a.activeSQLTab()
 	snapshot := make(map[string]float32, len(s.result.Columns))
 	for _, col := range s.result.Columns {
 		if w, ok := s.rows.Columns.Widths[col.Name]; ok {
@@ -142,7 +164,7 @@ func (a *App) snapshotSQLWidths() {
 // chosen. The divider is a child element whose clicks the header never sees, so the fit it applied
 // is the only signal; a width unlike the column's natural fit is a manual drag and is left alone.
 func (a *App) maybeAutofitSQLColumns(c *myui.Context) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if !a.sqlWholeTableSelected() || s.widthCols != sqlColumnsKey(s.result.Columns) {
 		return
 	}
@@ -174,13 +196,13 @@ func (a *App) maybeAutofitSQLColumns(c *myui.Context) {
 // Cells.All only means "every column" (a click on a row number sets it for that row), so the rows
 // have to be checked too: that is what makes a divider double-click fit the whole table.
 func (a *App) sqlWholeTableSelected() bool {
-	return a.sql.rows.Cells.All && a.sqlAllRowsSelected()
+	return a.activeSQLTab().rows.Cells.All && a.sqlAllRowsSelected()
 }
 
 // sqlFitWidth is the width the table gives a column when a double-click fits it: the widest of its
 // header and the cells built in the frame, which the row virtualization limits to the visible rows.
 func (a *App) sqlFitWidth(c *myui.Context, i int) float32 {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if i < 0 || i >= len(s.result.Columns) {
 		return 0
 	}
@@ -199,7 +221,7 @@ func (a *App) sqlFitWidth(c *myui.Context, i int) float32 {
 // sqlDataWidth is the widest value of one column over the inclusive row range, with the cell
 // padding the table adds.
 func (a *App) sqlDataWidth(c *myui.Context, i, first, last int) float32 {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if i < 0 || i >= len(s.result.Columns) {
 		return 0
 	}
@@ -217,7 +239,7 @@ func (a *App) sqlDataWidth(c *myui.Context, i, first, last int) float32 {
 
 // autofitSQLColumns widths every column to the wider of its header and its data on the whole page.
 func (a *App) autofitSQLColumns(c *myui.Context) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	widths := maps.Clone(s.rows.Columns.Widths)
 	if widths == nil {
 		widths = make(map[string]float32, len(s.result.Columns))

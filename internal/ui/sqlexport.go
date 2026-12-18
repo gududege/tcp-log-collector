@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 )
 
 // sqlExportFormat is the export format for SQL results.
@@ -54,33 +55,46 @@ func (f sqlExportFormat) labelKey() string {
 // sqlExportFormats lists the file formats every export menu offers.
 var sqlExportFormats = []sqlExportFormat{sqlExportCSV, sqlExportXLSX, sqlExportJSON, sqlExportMarkdown}
 
-// sqlExportButton draws the "Export" menu button: the format menu is drawn by MyGo.
+// sqlExportButton draws the "Export" menu button (current page, all columns): the format menu is
+// drawn by MyGo. It is disabled when there is no active result.
 func (a *App) sqlExportButton(c *myui.Context) {
-	q := &a.sql.queries
-	btn := myui.Button(c, a.t(Label_Button_Export)).Label(a.t(Label_Button_Export))
-	btn.PopoverMenuButton(func(m *myui.Menu) {
-		for _, f := range sqlExportFormats {
-			if m.Item(a.t(f.labelKey())).Chosen() {
-				a.exportSQLResult(f)
+	tab := a.activeSQLTab()
+	disabled := tab == nil || !tab.hasResult
+	btn := sqlTextButton(c, a.t(Label_Button_Export), lucide.Download(), false).Disabled(disabled)
+	if !disabled {
+		q := &a.sql.queries
+		btn.PopoverMenuButton(func(m *myui.Menu) {
+			for _, f := range sqlExportFormats {
+				if m.Item(a.t(f.labelKey())).Chosen() {
+					a.exportSQLResult(f)
+				}
 			}
-		}
-	}, myui.PopoverMenuButtonOptions{Open: &q.exportOpen, At: myui.AnchorBottomStart, Self: myui.AnchorTopStart})
+		}, myui.PopoverMenuButtonOptions{Open: &q.exportOpen, At: myui.AnchorBottomStart, Self: myui.AnchorTopStart})
+	}
 }
 
-// exportSQLResult snapshots the current result page and exports it asynchronously.
+// sqlExportTableName returns the active result tab's table name, falling back to the Basic table selection.
+func (a *App) sqlExportTableName() string {
+	if tab := a.activeSQLTab(); tab != nil && tab.table != "" {
+		return tab.table
+	}
+	return a.sql.tableSel
+}
+
+// exportSQLResult snapshots the active result tab and exports it asynchronously.
 func (a *App) exportSQLResult(f sqlExportFormat) {
-	s := &a.sql
-	if !s.hasResult {
+	tab := a.activeSQLTab()
+	if tab == nil || !tab.hasResult {
 		return
 	}
-	s.queries.exportOpen = false
+	a.sql.queries.exportOpen = false
 
-	cols := append([]QueryColumn(nil), s.result.Columns...)
-	rows := make([][]string, len(s.result.Rows))
-	for i, row := range s.result.Rows {
+	cols := append([]QueryColumn(nil), tab.result.Columns...)
+	rows := make([][]string, len(tab.result.Rows))
+	for i, row := range tab.result.Rows {
 		rows[i] = append([]string(nil), row...)
 	}
-	a.exportSQLSubset(f, cols, rows, s.tableSel)
+	a.exportSQLSubset(f, cols, rows, a.sqlExportTableName())
 }
 
 // exportSQLSubset exports the given columns and rows asynchronously, through the save dialog. The

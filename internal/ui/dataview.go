@@ -71,12 +71,14 @@ func isNumericColumnType(typ string) bool {
 	return false
 }
 
-// sqlCellsStyle styles the SQL result table. Its zebra stripe is an accent tint rather than the page
-// background: the table sits in a Surface card, where a background-colored stripe was nearly invisible.
-// Chosen rows are not painted around the block: choosing a column marks every row as chosen, and the
-// row color would otherwise tint the whole table instead of just that column.
+// sqlCellsStyle styles the SQL result table. Its zebra stripe is a very light neutral
+// text tint rather than the accent or the page background: the table sits in a Surface
+// card, where a background-colored stripe was nearly invisible and an accent tint read
+// as a second selection color. Chosen rows are not painted around the block: choosing a
+// column marks every row as chosen, and the row color would otherwise tint the whole
+// table instead of just that column.
 func (a *App) sqlCellsStyle(t *myui.Theme) myui.CellsStyle {
-	style := a.tableCellsStyle(t, t.Accent.Alpha(0.1))
+	style := a.tableCellsStyle(t, t.Text.Alpha(0.04))
 	style.Row = myui.Transparent
 	return style
 }

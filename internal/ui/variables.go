@@ -235,7 +235,7 @@ func (a *App) variablesView(c *myui.Context) {
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
 			// Keyed by the active tab: switching crossfades the content, while the
 			// tab's state is already the new one, so the layout is final at once.
-			body := myui.Column(c).Key(s.active).FillWidth().Transition(motionFade)
+			body := myui.Column(c).Key(s.active).FillWidth().Transition(motionSwap)
 			body.Children(func() { a.varTabContent(c) })
 		})
 	})
@@ -245,12 +245,13 @@ func (a *App) variablesView(c *myui.Context) {
 	a.varBrowseModal(c)
 }
 
-// varTabBar renders the browser-style tab strip: one button per tab (with a
-// close button), "+" to add, and double-click rename.
+// varTabBar renders the tab strip as accent pills, the same navigation shape as
+// the SQL result tabs: one pill per tab (with a close button), "+" to add, and
+// double-click rename.
 func (a *App) varTabBar(c *myui.Context) {
 	s := &a.vars
 	t := c.Theme()
-	myui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(myui.Center).Children(func() {
+	myui.Row(c).FillWidth().Gap(t.Space(0.5)).AlignItems(myui.Center).Children(func() {
 		for i := range s.cfg.Tabs {
 			i := i
 			if s.rename == i {
@@ -262,56 +263,65 @@ func (a *App) varTabBar(c *myui.Context) {
 					a.renameVarTab(i, s.renameBuf)
 				}
 				s.renameFocused = focused
-				okBtn := styleActionButton(c, myui.ButtonBase(c).Padding(t.Space(1), t.Space(2)))
+				okBtn := secondaryButton(c, "✓", nil)
 				if okBtn.Clicked() {
 					a.renameVarTab(i, s.renameBuf)
 				}
-				okBtn.Children(func() { myui.Text(c, "✓").SingleLine() })
 				continue
 			}
 			active := i == s.active
-			btn := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).MaxWidth(t.Rem(18)).
-				Transition(motionColor)
+			pill := myui.Row(c).AlignItems(myui.Center).Radius(t.Radius).Shrink(1).
+				MaxWidth(t.Rem(18)).Transition(motionColor)
 			switch {
 			case active:
-				btn.Background(t.SurfacePressed)
-			case btn.Hovered():
-				btn.Background(t.SurfaceHover)
+				pill.Background(t.Accent.Alpha(0.14))
+			case pill.Hovered():
+				pill.Background(t.SurfaceHover)
 			}
-			if btn.Clicked() {
-				s.active = i
-			}
-			if btn.DoubleClicked() {
-				s.rename = i
-				s.renameBuf = s.cfg.Tabs[i].Name
-				s.renameFocused = false // a leftover true must not instantly "commit"
-			}
-			btn.Tooltip(a.t(Hint_RenameTab)).Children(func() {
-				txt := myui.Text(c, s.cfg.Tabs[i].Name).SingleLine()
-				if active {
-					txt.Bold()
-				} else {
-					txt.TextColor(t.TextMuted)
+			pill.Children(func() {
+				btn := myui.ButtonBase(c).Gap(t.Space(0.75)).Shrink(1).MinWidth(0).
+					Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(2)).
+					Radius(t.Radius).Transition(motionColor)
+				if btn.Clicked() {
+					s.active = i
+				}
+				if btn.DoubleClicked() {
+					s.rename = i
+					s.renameBuf = s.cfg.Tabs[i].Name
+					s.renameFocused = false // a leftover true must not instantly "commit"
+				}
+				btn.Tooltip(a.t(Hint_RenameTab)).Children(func() {
+					txt := myui.Text(c, s.cfg.Tabs[i].Name).FontSize(t.FontSize - 1).
+						SingleLine().Shrink(1).MinWidth(0)
+					if active {
+						txt.Bold().TextColor(t.Accent)
+					} else {
+						txt.TextColor(t.TextMuted)
+					}
+				})
+				// Close button (hidden while it is the only tab).
+				if len(s.cfg.Tabs) > 1 {
+					x := myui.ButtonBase(c).Padding(t.Space(0.75), t.Space(1)).
+						Radius(max(t.Radius-2, 4)).Transition(motionColor)
+					if x.Hovered() {
+						x.Background(t.SurfacePressed)
+					}
+					if x.Clicked() {
+						s.delTabOpen = true
+						s.delTabIndex = i
+					}
+					x.Children(func() {
+						color := t.TextMuted
+						if active {
+							color = t.Accent
+						}
+						myui.Icon(c, lucide.X()).Size(12, 12).TextColor(color)
+					})
 				}
 			})
-			// Close button (hidden while it is the only tab).
-			if len(s.cfg.Tabs) > 1 {
-				x := myui.ButtonBase(c).Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius).
-					Transition(motionColor)
-				if x.Hovered() {
-					x.Background(t.SurfaceHover)
-				}
-				if x.Clicked() {
-					s.delTabOpen = true
-					s.delTabIndex = i
-				}
-				x.Children(func() {
-					myui.Icon(c, lucide.X()).Size(12, 12).TextColor(t.TextMuted)
-				})
-			}
 		}
-		add := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-			Transition(motionColor)
+		add := myui.ButtonBase(c).Gap(t.Space(1)).Padding(t.Space(1), t.Space(2)).Radius(t.Radius).
+			Border(1, t.Border).Transition(motionColor)
 		if add.Hovered() {
 			add.Background(t.SurfaceHover)
 		}
@@ -320,7 +330,7 @@ func (a *App) varTabBar(c *myui.Context) {
 		}
 		add.Label(a.t(Label_Button_NewTab)).Children(func() {
 			myui.Icon(c, lucide.Plus()).Size(14, 14).TextColor(t.TextMuted)
-			myui.Text(c, a.t(Label_Button_NewTab)).SingleLine().TextColor(t.TextMuted)
+			myui.Text(c, a.t(Label_Button_NewTab)).FontSize(t.FontSize - 1).SingleLine().TextColor(t.TextMuted)
 		})
 	})
 }
@@ -338,15 +348,16 @@ func (a *App) varTabContent(c *myui.Context) {
 	}
 	tab := &s.cfg.Tabs[s.active]
 
-	myui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-		myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			if actionButton(c, a.t(Label_Section_AddPLCConn)).Disabled(s.draftOpen).Clicked() {
+	myui.Column(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
+		myui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+			if secondaryButton(c, a.t(Label_Section_AddPLCConn), lucide.Plus()).
+				Disabled(s.draftOpen).Clicked() {
 				s.draftOpen = true
 				s.draft = newVarConnDraft()
 				s.draftErr = ""
 			}
 			if s.draftOpen {
-				mutedText(c, a.t(Hint_ConnFormBusy))
+				mutedText(c, a.t(Hint_ConnFormBusy)).FontSize(t.FontSize - 2)
 			}
 		})
 		if s.draftOpen {
@@ -370,7 +381,7 @@ func (a *App) varConnDraftForm(c *myui.Context) {
 	s := &a.vars
 	t := c.Theme()
 	card(c, func() {
-		myui.Text(c, a.t(Label_Section_AddPLCConn)).Bold()
+		sectionHead(c, lucide.Plug(), a.t(Label_Section_AddPLCConn))
 		optionForm(c, func() {
 			optionField(c, a.t(Label_Field_Name), func() myui.Element {
 				return myui.TextInput(c, &s.draft.name).Label(a.t(Label_Field_Name))
@@ -424,13 +435,13 @@ func (a *App) varConnDraftForm(c *myui.Context) {
 			}
 		})
 		if s.draftErr != "" {
-			myui.Text(c, s.draftErr).FontSize(t.FontSize - 1).TextColor(t.Danger).Wrap().Role(myui.RoleAlert)
+			noticeStrip(c, s.draftErr, true)
 		}
-		myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			if actionButton(c, a.t(Label_Button_Save)).Clicked() {
+		myui.Row(c).Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+			if accentButton(c, a.t(Label_Button_Save), lucide.Check()).Clicked() {
 				a.createVarConn()
 			}
-			if actionButton(c, a.t(Label_Button_Cancel)).Clicked() {
+			if ghostButton(c, a.t(Label_Button_Cancel), nil).Clicked() {
 				s.draftOpen = false
 				s.draftErr = ""
 			}
@@ -477,41 +488,50 @@ func (a *App) varConnCard(c *myui.Context, tab *config.VarTab, j int) {
 	locked := st.State == plc.StateConnected
 
 	card(c, func() {
-		// Header: state dot + target + connect/disconnect + delete.
-		myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			dotColor := t.TextMuted
-			switch st.State {
-			case plc.StateConnected:
-				dotColor = t.Success
-			case plc.StateConnecting:
-				dotColor = t.Warning
-			case plc.StateError:
-				dotColor = t.Danger
-			}
-			myui.Icon(c, lucide.CircleDot()).Size(12, 12).TextColor(dotColor)
+		// Header: icon tile, name and target, state pill, then the actions.
+		dotColor := t.TextMuted
+		switch st.State {
+		case plc.StateConnected:
+			dotColor = t.Success
+		case plc.StateConnecting:
+			dotColor = t.Warning
+		case plc.StateError:
+			dotColor = t.Danger
+		}
+		myui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+			iconTile(c, lucide.Cpu(), 30, 15)
+			myui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
+				myui.Row(c).Gap(t.Space(1)).AlignItems(myui.Center).Children(func() {
+					if n := strings.TrimSpace(conn.Name); n != "" {
+						myui.Text(c, n).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(n)
+					}
+					tagChip(c, conn.Protocol)
+				})
+				target := conn.TargetLabel()
+				mutedText(c, target).FontSize(t.FontSize - 2).SingleLine().
+					TruncateMiddle().Tooltip(target)
+			})
 			// The error text goes on its own line below (with the message); the
-			// red dot above already marks the state.
+			// state pill above already marks the failure.
 			if st.State != plc.StateError {
-				myui.Text(c, a.plcStateLabel(st.State)).Bold().SingleLine()
+				statusChip(c, a.plcStateLabel(st.State), dotColor)
 			}
-			if n := strings.TrimSpace(conn.Name); n != "" {
-				myui.Text(c, n).Bold().SingleLine().Tooltip(n)
-			}
-			myui.Text(c, conn.TargetLabel()).TextColor(t.TextMuted).SingleLine().Grow(1).Shrink(1).
-				TruncateMiddle().Tooltip(conn.TargetLabel())
 			if s.pendingConns[conn.ID] != 0 {
 				myui.Spinner(c)
 			}
 			if connected {
-				if actionButton(c, a.t(Label_Button_Disconnect)).Disabled(s.pendingConns[conn.ID] != 0).Clicked() {
+				if secondaryButton(c, a.t(Label_Button_Disconnect), lucide.Unplug()).
+					Disabled(s.pendingConns[conn.ID] != 0).Clicked() {
 					a.disconnectPLC(conn.ID)
 				}
 			} else {
-				if actionButton(c, a.t(Label_Button_Connect)).Disabled(s.pendingConns[conn.ID] != 0 || !a.varParamsComplete(conn)).Clicked() {
+				if secondaryButton(c, a.t(Label_Button_Connect), lucide.Plug()).
+					Disabled(s.pendingConns[conn.ID] != 0 || !a.varParamsComplete(conn)).Clicked() {
 					a.connectPLC(conn.ID)
 				}
 			}
-			if actionButton(c, a.t(Label_Button_DeleteConnection)).Disabled(locked).Clicked() {
+			if dangerButton(c, a.t(Label_Button_DeleteConnection), lucide.Trash()).
+				Disabled(locked).Clicked() {
 				s.delConnOpen = true
 				s.delConnID = conn.ID
 				s.delConnLabel = conn.TargetLabel()
@@ -541,110 +561,114 @@ func (a *App) varConnCard(c *myui.Context, tab *config.VarTab, j int) {
 
 		// Parameters (read-only while connected). Text edits mark the section
 		// dirty for the debounced save; NumberInput/Segmented save immediately.
+		// They sit in an inset well so the variables below read as their own block.
 		cui := a.connScratch(conn)
-		optionForm(c, func() {
-			// The name is metadata, not a dial parameter: editable while
-			// connected too. Empty or duplicate names are rejected inline and
-			// never marked for save.
-			optionFieldError(c, a.t(Label_Field_Name), cui.nameErr, func() myui.Element {
-				ti := myui.TextInput(c, &conn.Name).Label(a.t(Label_Field_Name))
-				if ti.Changed() {
-					cui.nameErr = a.connNameError(conn)
-					if cui.nameErr == "" {
-						a.touchVars(false)
-					}
-				}
-				return ti
-			})
-			if conn.Protocol == config.VarProtocolS7 {
-				optionField(c, a.t(Label_Field_PLCIP), func() myui.Element {
-					ti := myui.TextInput(c, &conn.S7.IP).Label(a.t(Label_Field_PLCIP)).Disabled(locked)
+		myui.Column(c).FillWidth().Padding(t.Space(1.25), t.Space(1.5)).Radius(t.Radius).
+			Background(t.Background).Border(1, t.Border).Children(func() {
+			optionForm(c, func() {
+				// The name is metadata, not a dial parameter: editable while
+				// connected too. Empty or duplicate names are rejected inline and
+				// never marked for save.
+				optionFieldError(c, a.t(Label_Field_Name), cui.nameErr, func() myui.Element {
+					ti := myui.TextInput(c, &conn.Name).Label(a.t(Label_Field_Name))
 					if ti.Changed() {
-						a.touchVars(false)
+						cui.nameErr = a.connNameError(conn)
+						if cui.nameErr == "" {
+							a.touchVars(false)
+						}
 					}
 					return ti
 				})
-				optionField(c, a.t(Label_Field_PLCType), func() myui.Element {
-					return naturalRow(c, func() {
-						seg := segmented(c, &cui.plcIdx, a.s7TypeLabels()...).Disabled(locked)
-						if seg.Changed() {
-							// A preset fills rack/slot; custom keeps the
-							// stored values for manual editing.
-							conn.S7.PLCType = config.VarS7Types()[cui.plcIdx]
-							if rack, slot, ok := config.PLCTypeRackSlot(conn.S7.PLCType); ok {
-								conn.S7.Rack, conn.S7.Slot = rack, slot
-								cui.rack, cui.slot = float64(rack), float64(slot)
-							}
-							a.touchVars(true)
+				if conn.Protocol == config.VarProtocolS7 {
+					optionField(c, a.t(Label_Field_PLCIP), func() myui.Element {
+						ti := myui.TextInput(c, &conn.S7.IP).Label(a.t(Label_Field_PLCIP)).Disabled(locked)
+						if ti.Changed() {
+							a.touchVars(false)
 						}
+						return ti
 					})
-				})
-				if cui.plcIdx == len(config.VarS7Types())-1 {
-					optionField(c, a.t(Label_Field_Rack), func() myui.Element {
+					optionField(c, a.t(Label_Field_PLCType), func() myui.Element {
 						return naturalRow(c, func() {
-							ni := myui.NumberInput(c, &cui.rack, 0, 7, 1).Label(a.t(Label_Field_Rack)).Disabled(locked)
-							if ni.Changed() {
-								conn.S7.Rack = int(math.Round(cui.rack))
+							seg := segmented(c, &cui.plcIdx, a.s7TypeLabels()...).Disabled(locked)
+							if seg.Changed() {
+								// A preset fills rack/slot; custom keeps the
+								// stored values for manual editing.
+								conn.S7.PLCType = config.VarS7Types()[cui.plcIdx]
+								if rack, slot, ok := config.PLCTypeRackSlot(conn.S7.PLCType); ok {
+									conn.S7.Rack, conn.S7.Slot = rack, slot
+									cui.rack, cui.slot = float64(rack), float64(slot)
+								}
 								a.touchVars(true)
 							}
 						})
 					})
-					optionField(c, a.t(Label_Field_Slot), func() myui.Element {
-						return naturalRow(c, func() {
-							ni := myui.NumberInput(c, &cui.slot, 0, 31, 1).Label(a.t(Label_Field_Slot)).Disabled(locked)
-							if ni.Changed() {
-								conn.S7.Slot = int(math.Round(cui.slot))
-								a.touchVars(true)
-							}
+					if cui.plcIdx == len(config.VarS7Types())-1 {
+						optionField(c, a.t(Label_Field_Rack), func() myui.Element {
+							return naturalRow(c, func() {
+								ni := myui.NumberInput(c, &cui.rack, 0, 7, 1).Label(a.t(Label_Field_Rack)).Disabled(locked)
+								if ni.Changed() {
+									conn.S7.Rack = int(math.Round(cui.rack))
+									a.touchVars(true)
+								}
+							})
 						})
-					})
-				}
-			} else {
-				optionField(c, a.t(Label_Field_Endpoint), func() myui.Element {
-					return myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-						sel := myui.Select(c, &cui.epScheme, opcuaSchemes).
-							Label(a.t(Label_Field_EndpointScheme)).Disabled(locked)
-						ti := myui.TextInput(c, &cui.epHost).
-							Placeholder(a.t(Placeholder_Host)).
-							Label(a.t(Label_Field_EndpointHost)).
-							Disabled(locked).Grow(1).Shrink(1).MinWidth(0)
-						if sel.Changed() || ti.Changed() {
-							conn.OPCUA.Endpoint = joinOPCUAEndpoint(cui.epScheme, cui.epHost)
-							a.touchVars(sel.Changed())
-						}
-					})
-				})
-				var authChanged bool
-				optionField(c, a.t(Label_Field_Auth), func() myui.Element {
-					return naturalRow(c, func() {
-						seg := segmented(c, &cui.authIdx, a.t(Label_Option_AuthAnonymous), a.t(Label_Option_AuthUsername))
-						authChanged = seg.Changed()
-					})
-				})
-				if authChanged {
-					conn.OPCUA.Auth = config.VarAuthAnonymous
-					if cui.authIdx == 1 {
-						conn.OPCUA.Auth = config.VarAuthUsername
+						optionField(c, a.t(Label_Field_Slot), func() myui.Element {
+							return naturalRow(c, func() {
+								ni := myui.NumberInput(c, &cui.slot, 0, 31, 1).Label(a.t(Label_Field_Slot)).Disabled(locked)
+								if ni.Changed() {
+									conn.S7.Slot = int(math.Round(cui.slot))
+									a.touchVars(true)
+								}
+							})
+						})
 					}
-					a.touchVars(true)
-				}
-				if cui.authIdx == 1 {
-					optionField(c, a.t(Label_Field_Username), func() myui.Element {
-						ti := myui.TextInput(c, &conn.OPCUA.Username).Label(a.t(Label_Field_Username)).Disabled(locked)
-						if ti.Changed() {
-							a.touchVars(false)
-						}
-						return ti
+				} else {
+					optionField(c, a.t(Label_Field_Endpoint), func() myui.Element {
+						return myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+							sel := myui.Select(c, &cui.epScheme, opcuaSchemes).
+								Label(a.t(Label_Field_EndpointScheme)).Disabled(locked)
+							ti := myui.TextInput(c, &cui.epHost).
+								Placeholder(a.t(Placeholder_Host)).
+								Label(a.t(Label_Field_EndpointHost)).
+								Disabled(locked).Grow(1).Shrink(1).MinWidth(0)
+							if sel.Changed() || ti.Changed() {
+								conn.OPCUA.Endpoint = joinOPCUAEndpoint(cui.epScheme, cui.epHost)
+								a.touchVars(sel.Changed())
+							}
+						})
 					})
-					optionField(c, a.t(Label_Field_Password), func() myui.Element {
-						ti := myui.TextInput(c, &conn.OPCUA.Password).Label(a.t(Label_Field_Password)).Disabled(locked)
-						if ti.Changed() {
-							a.touchVars(false)
-						}
-						return ti
+					var authChanged bool
+					optionField(c, a.t(Label_Field_Auth), func() myui.Element {
+						return naturalRow(c, func() {
+							seg := segmented(c, &cui.authIdx, a.t(Label_Option_AuthAnonymous), a.t(Label_Option_AuthUsername))
+							authChanged = seg.Changed()
+						})
 					})
+					if authChanged {
+						conn.OPCUA.Auth = config.VarAuthAnonymous
+						if cui.authIdx == 1 {
+							conn.OPCUA.Auth = config.VarAuthUsername
+						}
+						a.touchVars(true)
+					}
+					if cui.authIdx == 1 {
+						optionField(c, a.t(Label_Field_Username), func() myui.Element {
+							ti := myui.TextInput(c, &conn.OPCUA.Username).Label(a.t(Label_Field_Username)).Disabled(locked)
+							if ti.Changed() {
+								a.touchVars(false)
+							}
+							return ti
+						})
+						optionField(c, a.t(Label_Field_Password), func() myui.Element {
+							ti := myui.TextInput(c, &conn.OPCUA.Password).Label(a.t(Label_Field_Password)).Disabled(locked)
+							if ti.Changed() {
+								a.touchVars(false)
+							}
+							return ti
+						})
+					}
 				}
-			}
+			})
 		})
 
 		a.varGrid(c, conn, st)
@@ -656,10 +680,13 @@ func (a *App) varConnCard(c *myui.Context, tab *config.VarTab, j int) {
 func (a *App) varGrid(c *myui.Context, conn *config.VarConnection, st plc.Status) {
 	t := c.Theme()
 	myui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-		myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			sectionTitle(c, a.t(Label_Section_Variables)).Margin(0)
+		myui.Row(c).FillWidth().Gap(t.Space(1.25)).AlignItems(myui.Center).Children(func() {
+			iconTile(c, lucide.Variable(), 24, 13)
+			myui.Text(c, a.t(Label_Section_Variables)).FontSize(t.FontSize).FontWeight(600).
+				SingleLine().Role(myui.RoleHeading).Level(2)
+			tagChip(c, fmt.Sprint(len(conn.Variables)))
 			myui.Spacer(c).Grow(1)
-			if actionButton(c, a.t(Label_Button_AddVariable)).Clicked() {
+			if secondaryButton(c, a.t(Label_Button_AddVariable), lucide.Plus()).Clicked() {
 				a.addVarDef(conn)
 			}
 		})
@@ -667,24 +694,30 @@ func (a *App) varGrid(c *myui.Context, conn *config.VarConnection, st plc.Status
 			mutedText(c, a.t(Hint_NoVariables)).FontSize(t.FontSize - 1)
 			return
 		}
-		// Horizontal scroll keeps the grid usable in narrow windows.
-		myui.ScrollHorizontal(c).FillWidth().MinWidth(0).Shrink(1).Children(func() {
-			myui.Column(c).Gap(t.Space(1)).MinWidth(t.Rem(72)).Children(func() {
-				// Header row. The type column matches the Select's rendered
-				// width (Rem(10)); narrower Widths are ignored by Select,
-				// which would shift every following column off its header.
-				myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-					mutedText(c, a.t(Label_Column_Name)).Width(t.Rem(8)).Shrink(0).SingleLine()
-					mutedText(c, a.t(Label_Column_Address)).Width(t.Rem(15)).Shrink(0).SingleLine()
-					mutedText(c, a.t(Label_Column_Type)).Width(t.Rem(10)).Shrink(0).SingleLine()
-					mutedText(c, a.t(Label_Column_Interval)).Width(t.Rem(6)).Shrink(0).SingleLine()
-					mutedText(c, a.t(Label_Column_Value)).Width(t.Rem(9)).Shrink(0).SingleLine()
-					mutedText(c, a.t(Label_Column_Write)).Width(t.Rem(9)).Shrink(0).SingleLine()
-					mutedText(c, "").Grow(1).Shrink(1)
+		// Horizontal scroll keeps the grid usable in narrow windows. The header
+		// and the rows share one inset well and the same row padding, so every
+		// column lines up with its header.
+		myui.Column(c).FillWidth().Padding(t.Space(1), t.Space(1.25)).Radius(t.Radius).
+			Background(t.Background).Border(1, t.Border).Children(func() {
+			myui.ScrollHorizontal(c).FillWidth().MinWidth(0).Shrink(1).Children(func() {
+				myui.Column(c).Gap(t.Space(0.75)).MinWidth(t.Rem(72)).Children(func() {
+					// Header row. The type column matches the Select's rendered
+					// width (Rem(10)); narrower Widths are ignored by Select,
+					// which would shift every following column off its header.
+					myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).
+						Padding(t.Space(0.5), t.Space(1)).Children(func() {
+						captionText(c, a.t(Label_Column_Name)).Width(t.Rem(8))
+						captionText(c, a.t(Label_Column_Address)).Width(t.Rem(15))
+						captionText(c, a.t(Label_Column_Type)).Width(t.Rem(10))
+						captionText(c, a.t(Label_Column_Interval)).Width(t.Rem(6))
+						captionText(c, a.t(Label_Column_Value)).Width(t.Rem(9))
+						captionText(c, a.t(Label_Column_Write)).Width(t.Rem(9))
+						myui.Text(c, "").Grow(1).Shrink(1)
+					})
+					for k := range conn.Variables {
+						a.varRow(c, conn, k, st)
+					}
 				})
-				for k := range conn.Variables {
-					a.varRow(c, conn, k, st)
-				}
 			})
 		})
 	})
@@ -699,7 +732,12 @@ func (a *App) varRow(c *myui.Context, conn *config.VarConnection, k int, st plc.
 	def := &conn.Variables[k]
 	row := a.rowScratch(def.ID)
 
-	myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+	rowEl := myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).
+		Padding(t.Space(0.5), t.Space(1)).Radius(t.Radius).Transition(motionColor)
+	if rowEl.Hovered() {
+		rowEl.Background(t.Surface)
+	}
+	rowEl.Children(func() {
 		// The variable name must be unique within the connection and not
 		// empty; invalid edits show red and are not marked for save.
 		ni := myui.TextInput(c, &def.Name).Width(t.Rem(8)).Shrink(0).Label(a.t(Label_Column_Name))
@@ -847,8 +885,8 @@ func (a *App) varValueCell(c *myui.Context, conn *config.VarConnection, def *con
 	if text == "" {
 		text = "—"
 	}
-	cell := myui.Text(c, text).Width(t.Rem(9)).Shrink(0).SingleLine().TruncateMiddle().Tooltip(row.lastTip).
-		TextColor(t.Text).Selectable()
+	cell := a.dataText(myui.Text(c, text).Width(t.Rem(9)).Shrink(0).SingleLine().TruncateMiddle().
+		Tooltip(row.lastTip).TextColor(t.Text).FontWeight(600).Selectable())
 	// A changed value lights the cell for motionFlash and fades out in a Draw:
 	// frames that only paint, a few hundred milliseconds per change, and nothing
 	// at all once it is done or while the desktop asks for less motion.

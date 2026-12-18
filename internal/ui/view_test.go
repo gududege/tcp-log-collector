@@ -34,12 +34,16 @@ type fakeController struct {
 	columns []TableColumn
 	// lastSQLStmt records the SQL of the most recent paged query for page-building assertions.
 	lastSQLStmt string
-	settings    Settings
-	saved       *Settings
-	prefsErr    error // when non-nil, SetUIPreferences returns it (test failure path)
-	conns       []Connection
-	ackCount    int
-	stopCount   int
+	// sqlCalls records every paged statement in order; sqlResults/sqlErrs script per-statement results.
+	sqlCalls   []string
+	sqlResults map[string]QueryResult
+	sqlErrs    map[string]error
+	settings   Settings
+	saved      *Settings
+	prefsErr   error // when non-nil, SetUIPreferences returns it (test failure path)
+	conns      []Connection
+	ackCount   int
+	stopCount  int
 
 	protocols []string
 	nextID    string
@@ -72,12 +76,17 @@ type fakeController struct {
 	autostart          bool
 	autostartSet       *bool
 
-	savedQueries     []SavedQuery
-	saveQueryErr     error
-	deleteQueryErr   error
-	lastSavedName    string
-	lastSavedSQL     string
-	deletedQueryName string
+	savedQueries      []SavedQuery
+	saveQueryErr      error
+	sqlSession        config.SQLSession
+	savedSQLSessions  []config.SQLSession
+	saveSQLSessionErr error
+	deleteQueryErr    error
+	lastSavedName     string
+	lastSavedSQL      string
+	lastSavedKind     string
+	deletedQueryName  string
+	deletedQueryKind  string
 }
 
 func (f *fakeController) Status() Status {
@@ -173,10 +182,17 @@ func (f *fakeController) RunSQLPage(ctx context.Context, file, stmt string, page
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastSQLStmt = stmt
+	f.sqlCalls = append(f.sqlCalls, stmt)
+	if err := f.sqlErrs[stmt]; err != nil {
+		return QueryResult{}, err
+	}
 	if f.sqlErr != nil {
 		return QueryResult{}, f.sqlErr
 	}
 	res := f.sqlRes
+	if scripted, ok := f.sqlResults[stmt]; ok {
+		res = scripted
+	}
 	res.Page, res.PageSize = page, pageSize
 	if res.Total == 0 {
 		res.Total = int64(len(res.Rows))
@@ -212,14 +228,20 @@ func (f *fakeController) TableColumns(ctx context.Context, file, table string) (
 	}, nil
 }
 
-func (f *fakeController) SaveQuery(ctx context.Context, name, stmt string) error {
+func (f *fakeController) SaveQuery(ctx context.Context, kind, name, stmt string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.saveQueryErr != nil {
 		return f.saveQueryErr
 	}
-	f.lastSavedName, f.lastSavedSQL = name, stmt
-	f.savedQueries = append(f.savedQueries, SavedQuery{Name: name, SQL: stmt})
+	kind, _ = config.NormalizeSavedQueryKind(kind)
+	for _, q := range f.savedQueries {
+		if q.Kind == kind && strings.EqualFold(q.Name, name) {
+			return ErrQueryExists
+		}
+	}
+	f.lastSavedName, f.lastSavedSQL, f.lastSavedKind = name, stmt, kind
+	f.savedQueries = append(f.savedQueries, SavedQuery{Name: name, SQL: stmt, Kind: kind})
 	return nil
 }
 
@@ -229,16 +251,18 @@ func (f *fakeController) SavedQueries(ctx context.Context) ([]SavedQuery, error)
 	return append([]SavedQuery(nil), f.savedQueries...), nil
 }
 
-func (f *fakeController) DeleteSavedQuery(ctx context.Context, name string) error {
+func (f *fakeController) DeleteSavedQuery(ctx context.Context, kind, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.deleteQueryErr != nil {
 		return f.deleteQueryErr
 	}
+	kind, _ = config.NormalizeSavedQueryKind(kind)
 	for i, q := range f.savedQueries {
-		if strings.EqualFold(q.Name, name) {
+		if q.Kind == kind && strings.EqualFold(q.Name, name) {
 			f.savedQueries = append(f.savedQueries[:i], f.savedQueries[i+1:]...)
 			f.deletedQueryName = name
+			f.deletedQueryKind = kind
 			return nil
 		}
 	}
@@ -387,6 +411,24 @@ func (f *fakeController) StopConnection(id string) error {
 			f.conns[i].Status = "stopped"
 		}
 	}
+	return nil
+}
+
+func (f *fakeController) SQLSession() config.SQLSession {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sqlSession.Clone()
+}
+
+func (f *fakeController) SaveSQLSession(session config.SQLSession) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveSQLSessionErr != nil {
+		return f.saveSQLSessionErr
+	}
+	cp := session.Clone()
+	f.sqlSession = cp
+	f.savedSQLSessions = append(f.savedSQLSessions, cp)
 	return nil
 }
 
@@ -1088,8 +1130,8 @@ func TestSQLExplorerRunsAndShowsResult(t *testing.T) {
 	if err := tt.Click("SQL 查询"); err != nil {
 		t.Fatalf("Click SQL Explorer: %v", err)
 	}
-	if err := tt.Click("刷新"); err != nil {
-		t.Fatalf("Click refresh: %v", err)
+	if err := tt.Click("查询"); err != nil {
+		t.Fatalf("Click query: %v", err)
 	}
 	pump(t, tt, sched, "SQL result display", func() bool {
 		return tt.HasText("alpha")
@@ -1173,31 +1215,30 @@ func TestSQLStatementTabCompletionMovesCaret(t *testing.T) {
 	}
 	pump(t, tt, sched, "load log table columns", func() bool { return len(app.sql.columns) > 0 })
 
-	app.sql.stmt = ""
-	tt.Frame()
-	r, ok := tt.Find("SQL 语句")
-	if !ok {
-		t.Fatalf("SQL statement input not found: %v", tt.Texts())
+	if err := tt.Click("SQL 语句"); err != nil {
+		t.Fatalf("Click status SQL: %v", err)
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	e := &app.sql.stmtEditor
+	e.draft = ""
 	tt.Frame()
 	tt.Type("SEL")
 	pump(t, tt, sched, "statement completion candidates", func() bool { return tt.HasText("SELECT") })
 	tt.Key(0, myui.KeyTab)
 	tt.Frame()
-	if app.sql.stmt != "SELECT " {
-		t.Fatalf("statement after accepting with Tab = %q, want %q", app.sql.stmt, "SELECT ")
+	if e.draft != "SELECT " {
+		t.Fatalf("draft after accepting with Tab = %q, want %q", e.draft, "SELECT ")
 	}
-	// The next frame after the key event applies the caret position and pulls focus back to the statement box.
+	// The next frame after the key event applies the caret position and pulls focus back to the editor.
 	tt.Frame()
 	if !tt.Focused("SQL 语句") {
-		t.Fatalf("focus is not in the SQL statement box after accepting with Tab")
+		t.Fatalf("focus is not in the SQL editor after accepting with Tab")
 	}
 	// The caret should be after the completed word: further typed characters must be appended after it.
 	tt.Type("X")
 	tt.Frame()
-	if app.sql.stmt != "SELECT X" {
-		t.Fatalf("input after accepting with Tab = %q, want %q", app.sql.stmt, "SELECT X")
+	if e.draft != "SELECT X" {
+		t.Fatalf("draft after accepting with Tab and typing = %q, want %q", e.draft, "SELECT X")
 	}
 }
 
@@ -1260,10 +1301,11 @@ func TestSQLStatementEditorDialog(t *testing.T) {
 	}
 	pump(t, tt, sched, "load columns", func() bool { return len(app.sql.columns) > 0 })
 	original := app.sql.stmt
+	originalWhere, originalOrder := app.sql.where, app.sql.orderBy
 
-	// The button left of the statement opens a modal with one main clause per line.
-	if err := tt.Click("编辑 SQL"); err != nil {
-		t.Fatalf("Click edit SQL: %v", err)
+	// The readonly SQL in the table status bar opens a modal with one main clause per line.
+	if err := tt.Click("SQL 语句"); err != nil {
+		t.Fatalf("Click status SQL: %v", err)
 	}
 	tt.Frame()
 	e := &app.sql.stmtEditor
@@ -1287,26 +1329,105 @@ func TestSQLStatementEditorDialog(t *testing.T) {
 		t.Errorf("cancel should close and keep the statement: open=%v stmt=%q", e.open, app.sql.stmt)
 	}
 
-	// Editing and confirming collapses the draft to one line and applies it.
-	if err := tt.Click("编辑 SQL"); err != nil {
-		t.Fatalf("Click edit SQL again: %v", err)
+	// Editing in the modal never feeds back into the Basic query bar or Basic statement.
+	if err := tt.Click("SQL 语句"); err != nil {
+		t.Fatalf("Click status SQL again: %v", err)
 	}
 	tt.Frame()
-	e.draft = "SELECT id\nFROM \"protocol_csv_ascii\"\nWHERE id > 1\nLIMIT 10"
+	edited := "SELECT id\nFROM \"protocol_csv_ascii\"\nWHERE id > 1\nLIMIT 10"
+	e.draft = edited
 	tt.Frame()
-	if err := tt.Click("确定"); err != nil {
-		t.Fatalf("Click OK: %v", err)
+	if app.sql.stmt != original || app.sql.where != originalWhere || app.sql.orderBy != originalOrder {
+		t.Errorf("modal edit leaked into Basic state: stmt=%q where=%q order=%q", app.sql.stmt, app.sql.where, app.sql.orderBy)
 	}
-	pump(t, tt, sched, "apply SQL editor", func() bool { return !app.sql.stmtEditor.open && !app.sql.running })
-	const wantBase = `SELECT id FROM "protocol_csv_ascii" WHERE id > 1`
-	if app.sql.baseStmt != wantBase {
-		t.Errorf("baseStmt = %q, want %q", app.sql.baseStmt, wantBase)
+
+	// Query in new tab switches to Advanced, inserts the edited statement and creates a new tab.
+	if err := tt.Click("在新页面中查询"); err != nil {
+		t.Fatalf("Click Query in new tab: %v", err)
 	}
-	if app.sql.where != "id > 1" || app.sql.limitApplied != 10 {
-		t.Errorf("query bar not synced: where=%q limit=%d", app.sql.where, app.sql.limitApplied)
+	pump(t, tt, sched, "query in new tab", func() bool {
+		return app.sql.queryMode == sqlModeAdvanced && len(app.sql.tabs) == 1 && !app.activeSQLTab().running
+	})
+	if app.sql.stmtEditor.open {
+		t.Errorf("dialog stayed open after Query in new tab")
 	}
-	if !strings.HasPrefix(app.sql.stmt, wantBase) || !strings.Contains(app.sql.stmt, "LIMIT 10 OFFSET 0") {
-		t.Errorf("statement after apply = %q", app.sql.stmt)
+	if app.sql.stmt != original || app.sql.where != originalWhere || app.sql.orderBy != originalOrder {
+		t.Errorf("Basic query bar changed after Query in new tab: stmt=%q where=%q order=%q", app.sql.stmt, app.sql.where, app.sql.orderBy)
+	}
+	if app.sql.advanceDraft != edited {
+		t.Errorf("Advanced draft = %q, want edited statement", app.sql.advanceDraft)
+	}
+	tab := app.activeSQLTab()
+	if tab == nil || tab.fromBasic {
+		t.Fatalf("active tab should be the new Advanced tab: %+v", tab)
+	}
+	if tab.baseStmt != edited {
+		t.Errorf("tab statement = %q, want %q", tab.baseStmt, edited)
+	}
+	if !tab.hasResult {
+		t.Errorf("new tab did not receive a result")
+	}
+	if f.lastSQLStmt != edited {
+		t.Errorf("executed SQL = %q, want %q", f.lastSQLStmt, edited)
+	}
+	if !tt.HasText("查询") || !tt.HasText("在新页面中查询") || !tt.HasText("查询所有") {
+		t.Errorf("Advanced controls missing after switching: %v", tt.Texts())
+	}
+}
+
+func TestSQLStatementEditorDialogCompletion(t *testing.T) {
+	f := &fakeController{
+		status: Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
+		files:  []DBFile{{Name: "logs_20261105_100000.db"}},
+	}
+	app, tt, sched := newUIForTest(t, f)
+	tt.Frame()
+	if err := tt.Click("SQL 查询"); err != nil {
+		t.Fatalf("Click SQL Explorer: %v", err)
+	}
+	pump(t, tt, sched, "load columns", func() bool { return len(app.sql.columns) > 0 })
+
+	if err := tt.Click("SQL 语句"); err != nil {
+		t.Fatalf("Click status SQL: %v", err)
+	}
+	tt.Frame()
+	e := &app.sql.stmtEditor
+	if !e.open {
+		t.Fatalf("SQL editor dialog did not open")
+	}
+
+	e.draft = ""
+	tt.Frame()
+	tt.Type("SEL")
+	pump(t, tt, sched, "modal keyword completion", func() bool { return tt.HasText("SELECT") })
+	tt.Key(0, myui.KeyTab)
+	tt.Frame()
+	tt.Frame()
+	if e.draft != "SELECT " {
+		t.Fatalf("draft after accepting with Tab = %q, want %q", e.draft, "SELECT ")
+	}
+	tt.Type("X")
+	tt.Frame()
+	if e.draft != "SELECT X" {
+		t.Fatalf("draft after accepting with Tab and typing = %q, want %q", e.draft, "SELECT X")
+	}
+
+	// Enter accepts an unfinished field name instead of inserting a newline.
+	e.draft = ""
+	tt.Frame()
+	tt.Type("SELECT * FROM t WHERE rec")
+	pump(t, tt, sched, "modal field completion", func() bool { return tt.HasText("receive_time") })
+	tt.Key(0, myui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if e.draft != "SELECT * FROM t WHERE receive_time " {
+		t.Fatalf("draft after accepting with Enter = %q", e.draft)
+	}
+	// With the completion overlay closed, Enter keeps inserting a newline.
+	tt.Key(0, myui.KeyEnter)
+	tt.Frame()
+	if !strings.Contains(e.draft, "\n") {
+		t.Errorf("Enter after closing completion did not insert a newline: %q", e.draft)
 	}
 }
 
@@ -1356,6 +1477,9 @@ func TestSQLSaveQueryDialog(t *testing.T) {
 	if f.lastSavedName != "Recent warnings" {
 		t.Errorf("saved name = %q", f.lastSavedName)
 	}
+	if f.lastSavedKind != config.SavedQueryKindBasic {
+		t.Errorf("saved kind = %q, want basic", f.lastSavedKind)
+	}
 	if !strings.Contains(f.lastSavedSQL, "SELECT") {
 		t.Errorf("unexpected saved SQL: %q", f.lastSavedSQL)
 	}
@@ -1390,7 +1514,7 @@ func TestSQLLoadSavedQuery(t *testing.T) {
 	f := &fakeController{
 		status:       Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
 		files:        []DBFile{{Name: "logs_20261105_100000.db"}},
-		savedQueries: []SavedQuery{{Name: "Warnings", SQL: saved}},
+		savedQueries: []SavedQuery{{Name: "Warnings", SQL: saved, Kind: "basic"}},
 	}
 	app, tt, sched := newUIForTest(t, f)
 	tt.Frame()
@@ -1428,7 +1552,7 @@ func TestSQLDeleteSavedQueryConfirmation(t *testing.T) {
 	f := &fakeController{
 		status:       Status{Running: true, DBFile: "logs_20261105_100000.db", QueueCap: 10000},
 		files:        []DBFile{{Name: "logs_20261105_100000.db"}},
-		savedQueries: []SavedQuery{{Name: "Warnings", SQL: saved}},
+		savedQueries: []SavedQuery{{Name: "Warnings", SQL: saved, Kind: "basic"}},
 	}
 	app, tt, sched := newUIForTest(t, f)
 	tt.Frame()
@@ -1471,6 +1595,9 @@ func TestSQLDeleteSavedQueryConfirmation(t *testing.T) {
 		t.Fatalf("Click delete: %v", err)
 	}
 	pump(t, tt, sched, "delete saved query", func() bool { return f.deletedQueryName == "Warnings" })
+	if f.deletedQueryKind != config.SavedQueryKindBasic {
+		t.Errorf("deleted kind = %q, want basic", f.deletedQueryKind)
+	}
 	tt.Frame()
 	if len(app.sql.queries.saved) != 0 {
 		t.Errorf("cached saved queries = %+v, want empty", app.sql.queries.saved)

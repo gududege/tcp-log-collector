@@ -55,8 +55,8 @@ func TestBuildPagedSQL(t *testing.T) {
 		tableSel:     "protocol_csv_ascii",
 		orderBy:      "id DESC",
 		limitApplied: 100,
-		page:         2,
 	}}
+	a.activeSQLTab().page = 2
 	a.regenerateSQL()
 	if !strings.Contains(a.sql.stmt, "LIMIT 100 OFFSET 100") {
 		t.Errorf("editor SQL does not show paging: %q", a.sql.stmt)
@@ -361,20 +361,20 @@ func TestParseWhereToRules(t *testing.T) {
 }
 
 func TestSQLPagingHelpers(t *testing.T) {
-	a := &App{sql: sqlExplorerState{limitApplied: 100, total: 250}}
+	a := &App{sql: sqlExplorerState{limitApplied: 100, basicResult: &sqlResultTab{id: 1, total: 250, page: 1}}}
 	if got := a.sqlPageSize(); got != 100 {
 		t.Errorf("sqlPageSize = %d, want 100", got)
 	}
-	if got := a.sqlTotalPages(); got != 3 {
-		t.Errorf("sqlTotalPages = %d, want 3", got)
+	if got := a.sqlTotalPagesFor(a.activeSQLTab()); got != 3 {
+		t.Errorf("sqlTotalPagesFor = %d, want 3", got)
 	}
 
 	a.sql.limitApplied = 0
 	if got := a.sqlPageSize(); got != defaultSQLLimit {
 		t.Errorf("unset LIMIT should fall back to the default, got %d", got)
 	}
-	a.sql.total = 0
-	if got := a.sqlTotalPages(); got != 1 {
+	a.activeSQLTab().total = 0
+	if got := a.sqlTotalPagesFor(a.activeSQLTab()); got != 1 {
 		t.Errorf("total pages should be 1 when there is no data, got %d", got)
 	}
 

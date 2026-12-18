@@ -71,7 +71,7 @@ func TestSQLTableSwitchRunsQuery(t *testing.T) {
 		sched.Drain()
 		tt.Frame()
 	}
-	if _, ok := tt.Find("数据表"); !ok {
+	if _, ok := tt.Find("TABLE"); !ok {
 		t.Fatalf("data table dropdown not found: %v", tt.Texts())
 	}
 	if err := tt.Click("logs_a"); err != nil {
@@ -98,8 +98,8 @@ func TestSQLTableSwitchRunsQuery(t *testing.T) {
 	if !strings.Contains(last, "logs_b") {
 		t.Errorf("executed SQL did not follow the table switch: %q", last)
 	}
-	if app.sql.page != 1 {
-		t.Errorf("should return to page 1 after switching tables, page = %d", app.sql.page)
+	if app.activeSQLTab().page != 1 {
+		t.Errorf("should return to page 1 after switching tables, page = %d", app.activeSQLTab().page)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestSQLMetadataRetryIsThrottled(t *testing.T) {
 	if got := atomic.LoadInt32(&p.columnCalls); got != 1 {
 		t.Errorf("TableColumns calls within 60 frames = %d, want 1 (failures should back off)", got)
 	}
-	if app.sql.err == "" {
+	if app.sql.metaErr == "" {
 		t.Errorf("a column load failure should be recorded as an error")
 	}
 	// Backoff expired (move the deadline into the past to avoid depending on real time).
@@ -148,8 +148,8 @@ func TestSQLTableAutoCorrectRunsQuery(t *testing.T) {
 	if app.sql.tableSel != "logs_b" {
 		t.Errorf("tableSel = %q, want it corrected to logs_b", app.sql.tableSel)
 	}
-	if app.sql.err != "" {
-		t.Errorf("no stale table error should remain after correcting the table name: %q", app.sql.err)
+	if app.sql.metaErr != "" {
+		t.Errorf("no stale table error should remain after correcting the table name: %q", app.sql.metaErr)
 	}
 }
 
@@ -159,18 +159,18 @@ func TestSQLRunQueuesWhileRunning(t *testing.T) {
 	f := &fakeController{status: Status{Running: true, DBFile: "logs.db"}, files: []DBFile{{Name: "logs.db"}}}
 	p := &metaProbeController{fakeController: f}
 	app, _, _ := newSQLMetaApp(t, p)
-	app.sql.running = true
-	app.sql.page = 3
+	app.activeSQLTab().running = true
+	app.activeSQLTab().page = 3
 	app.runSQL(false)
 	if app.sql.filterDue.IsZero() {
 		t.Fatalf("calling runSQL while a query is running should schedule a follow-up run")
 	}
-	if app.sql.page != 3 {
-		t.Errorf("queuing should not change the page number, page = %d", app.sql.page)
+	if app.activeSQLTab().page != 3 {
+		t.Errorf("queuing should not change the page number, page = %d", app.activeSQLTab().page)
 	}
-	app.sql.page = 3
+	app.activeSQLTab().page = 3
 	app.runSQL(true)
-	if app.sql.page != 1 {
-		t.Errorf("resetPage should still return to page 1 when queuing, page = %d", app.sql.page)
+	if app.activeSQLTab().page != 1 {
+		t.Errorf("resetPage should still return to page 1 when queuing, page = %d", app.activeSQLTab().page)
 	}
 }

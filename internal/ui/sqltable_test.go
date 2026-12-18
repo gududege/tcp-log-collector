@@ -30,7 +30,7 @@ func newSQLTableTest(t *testing.T, res QueryResult, columns []TableColumn) (*App
 		t.Fatalf("Click SQL Explorer: %v", err)
 	}
 	pump(t, tt, sched, "SQL result", func() bool {
-		return app.sql.hasResult && len(app.sql.columns) > 0
+		return app.activeSQLTab().hasResult && len(app.sql.columns) > 0
 	})
 	return app, tt, sched, f
 }
@@ -60,8 +60,8 @@ func TestSQLTableHeaderAndRowNumbers(t *testing.T) {
 		t.Errorf("the row-number header is missing: %v", tt.Texts())
 	}
 
-	app.sql.result.Page = 2
-	app.sql.result.PageSize = 2
+	app.activeSQLTab().result.Page = 2
+	app.activeSQLTab().result.PageSize = 2
 	tt.Frame()
 	if _, ok := tt.Find("3"); !ok {
 		t.Errorf("page 2 does not continue the numbering at 3: %v", tt.Texts())
@@ -77,12 +77,12 @@ func TestSQLHeaderClickSelectsColumn(t *testing.T) {
 	app, tt, _, _ := newSQLTableTest(t, sqlTableTestResult(), sqlTableTestColumns())
 
 	clickHeader(t, tt, "descr")
-	if got := app.sql.rows.SelectedColumns(); len(got) != 1 || got[0] != "descr" {
+	if got := app.activeSQLTab().rows.SelectedColumns(); len(got) != 1 || got[0] != "descr" {
 		t.Fatalf("clicking a header selected %v, want [descr]", got)
 	}
 
 	shiftClickHeader(t, tt, "id")
-	got := app.sql.rows.SelectedColumns()
+	got := app.activeSQLTab().rows.SelectedColumns()
 	if len(got) != 2 || got[0] != "id" || got[1] != "descr" {
 		t.Fatalf("Shift-clicking a header selected %v, want [id descr]", got)
 	}
@@ -91,7 +91,7 @@ func TestSQLHeaderClickSelectsColumn(t *testing.T) {
 		t.Fatalf("Click # header: %v", err)
 	}
 	tt.Frame()
-	if got := app.sql.rows.SelectedColumns(); len(got) != 2 {
+	if got := app.activeSQLTab().rows.SelectedColumns(); len(got) != 2 {
 		t.Fatalf("clicking the # header selected %v, want every column", got)
 	}
 }
@@ -223,8 +223,8 @@ func TestSQLHeaderMenuFreezes(t *testing.T) {
 		t.Fatalf("Choose Freeze: %v", err)
 	}
 	tt.Frame()
-	if app.sql.frozenCols != 2 {
-		t.Fatalf("frozenCols = %d, want 2 (both data columns)", app.sql.frozenCols)
+	if app.activeSQLTab().frozenCols != 2 {
+		t.Fatalf("frozenCols = %d, want 2 (both data columns)", app.activeSQLTab().frozenCols)
 	}
 	cols := app.sqlResultColumns()
 	for i, col := range cols {
@@ -238,8 +238,8 @@ func TestSQLHeaderMenuFreezes(t *testing.T) {
 		t.Fatalf("Choose Unfreeze: %v", err)
 	}
 	tt.Frame()
-	if app.sql.frozenCols != 0 {
-		t.Fatalf("frozenCols = %d after Unfreeze, want 0", app.sql.frozenCols)
+	if app.activeSQLTab().frozenCols != 0 {
+		t.Fatalf("frozenCols = %d after Unfreeze, want 0", app.activeSQLTab().frozenCols)
 	}
 }
 
@@ -326,6 +326,26 @@ func TestSQLCellMenuFilters(t *testing.T) {
 	})
 }
 
+// TestSQLResultRowsUseCompactHeight guards the tighter result grid: rows use an explicit compact
+// RowHeight instead of the native minimum (which carries vertical cell padding), and rows still render.
+func TestSQLResultRowsUseCompactHeight(t *testing.T) {
+	app, tt, _, _ := newSQLTableTest(t, sqlTableTestResult(), sqlTableTestColumns())
+
+	var nativeRow float32
+	view := myui.NewTester(func(c *myui.Context) { nativeRow = c.Theme().Space(8) }, 200, 100)
+	view.Frame()
+
+	if app.activeSQLTab().rows.RowHeight <= 0 {
+		t.Fatalf("RowHeight = %v, want a positive compact row height", app.activeSQLTab().rows.RowHeight)
+	}
+	if app.activeSQLTab().rows.RowHeight >= nativeRow {
+		t.Errorf("RowHeight = %v, want less than the native row minimum %v", app.activeSQLTab().rows.RowHeight, nativeRow)
+	}
+	if !tt.HasText("alpha") || !tt.HasText("beta") {
+		t.Errorf("result rows did not render with the compact height: %v", tt.Texts())
+	}
+}
+
 // TestSQLCellsStyleLeavesRowsUnpainted guards the single-column selection look: choosing a column
 // marks every row as chosen, so the row color must stay transparent for only the column to show.
 func TestSQLCellsStyleLeavesRowsUnpainted(t *testing.T) {
@@ -373,7 +393,7 @@ func rightClickHeader(t *testing.T, tt *myui.Tester, name string) {
 // right-click, and clicking it does not move the column.
 func TestSQLHeaderMenuButtonOpensMenu(t *testing.T) {
 	app, tt, _, _ := newSQLTableTest(t, sqlTableTestResult(), sqlTableTestColumns())
-	before := append([]string(nil), app.sql.rows.Columns.Order...)
+	before := append([]string(nil), app.activeSQLTab().rows.Columns.Order...)
 
 	if err := tt.Click("列菜单"); err != nil {
 		t.Fatalf("Click column menu button: %v", err)
@@ -384,7 +404,7 @@ func TestSQLHeaderMenuButtonOpensMenu(t *testing.T) {
 	}
 	tt.CloseMenu()
 	tt.Frame()
-	if got := app.sql.rows.Columns.Order; !slices.Equal(got, before) {
+	if got := app.activeSQLTab().rows.Columns.Order; !slices.Equal(got, before) {
 		t.Errorf("opening the header menu moved the columns: %v -> %v", before, got)
 	}
 }
@@ -451,7 +471,7 @@ func TestSQLDividerDoubleClickFitsAllColumns(t *testing.T) {
 	}
 	// The divider is the boundary between the two header cells, in the table's resize grip.
 	x, y := descrRect.X-2, idRect.Y+idRect.H/2
-	before, _ := app.sql.rows.Columns.Widths["descr"]
+	before, _ := app.activeSQLTab().rows.Columns.Widths["descr"]
 
 	tt.ClickAt(x, y)
 	tt.ClickAt(x, y) // two presses at once: the table sees a double click
@@ -459,7 +479,7 @@ func TestSQLDividerDoubleClickFitsAllColumns(t *testing.T) {
 		tt.Frame()
 	}
 
-	after, ok := app.sql.rows.Columns.Widths["descr"]
+	after, ok := app.activeSQLTab().rows.Columns.Widths["descr"]
 	if !ok {
 		t.Fatalf("autofit wrote no width for descr")
 	}
@@ -506,10 +526,10 @@ func TestSQLDividerDoubleClickNeedsWholeTable(t *testing.T) {
 
 	// The grip at the boundary belongs to "id": its own fit may write that one width, but the
 	// autofit must not reach the other columns.
-	if _, ok := app.sql.rows.Columns.Widths["id"]; !ok {
+	if _, ok := app.activeSQLTab().rows.Columns.Widths["id"]; !ok {
 		t.Fatalf("the divider double-click did not fit its own column")
 	}
-	if w, ok := app.sql.rows.Columns.Widths["descr"]; ok {
+	if w, ok := app.activeSQLTab().rows.Columns.Widths["descr"]; ok {
 		t.Fatalf("descr width = %v after selecting one row; the divider fit must not fit the whole table", w)
 	}
 }
@@ -530,7 +550,7 @@ func TestSQLOrderWithColumnSortKeepsExpressions(t *testing.T) {
 }
 
 // TestSQLCellFilterQuotesDataValues guards the cell filter: a cell value is data even when it looks
-// like SQL (NULL, (ok)), keeps its spaces, and an existing OR condition stays grouped.
+// like SQL (NULL, (ok)), keeps its spaces, and an existing top-level OR is wrapped before AND is appended.
 func TestSQLCellFilterQuotesDataValues(t *testing.T) {
 	res := QueryResult{
 		Columns: []QueryColumn{{Name: "id", Type: "INTEGER"}, {Name: "descr", Type: "TEXT"}},
@@ -541,7 +561,25 @@ func TestSQLCellFilterQuotesDataValues(t *testing.T) {
 	app.sql.where = "descr = 'a' OR descr = 'b'"
 	app.filterSQLCell(1, 0, "=")
 	if got, want := app.sql.where, "(descr = 'a' OR descr = 'b') AND descr = 'NULL'"; got != want {
-		t.Errorf("WHERE = %q, want %q", got, want)
+		t.Errorf("WHERE with top-level OR = %q, want %q", got, want)
+	}
+
+	app.sql.where = "id > 1 AND descr = 'a'"
+	app.filterSQLCell(1, 0, "=")
+	if got, want := app.sql.where, "id > 1 AND descr = 'a' AND descr = 'NULL'"; got != want {
+		t.Errorf("WHERE without top-level OR = %q, want %q", got, want)
+	}
+
+	app.sql.where = "id = 1 OR (descr = 'a' OR descr = 'b')"
+	app.filterSQLCell(1, 0, "=")
+	if got, want := app.sql.where, "(id = 1 OR (descr = 'a' OR descr = 'b')) AND descr = 'NULL'"; got != want {
+		t.Errorf("WHERE with nested OR = %q, want %q", got, want)
+	}
+
+	app.sql.where = "descr = 'x OR y'"
+	app.filterSQLCell(1, 0, "=")
+	if got, want := app.sql.where, "descr = 'x OR y' AND descr = 'NULL'"; got != want {
+		t.Errorf("WHERE with OR in a string = %q, want %q", got, want)
 	}
 
 	app.sql.where = ""
@@ -563,7 +601,7 @@ func TestSQLCellFilterQuotesDataValues(t *testing.T) {
 	}
 
 	pump(t, tt, sched, "filtered queries", func() bool {
-		return !app.sql.running && app.sql.filterDue.IsZero()
+		return !app.activeSQLTab().running && app.sql.filterDue.IsZero()
 	})
 }
 
@@ -597,7 +635,7 @@ func TestSQLColumnWidthsFitHeaders(t *testing.T) {
 	var need []float32
 	view := myui.NewTester(func(c *myui.Context) {
 		need = need[:0]
-		for _, col := range app.sql.result.Columns {
+		for _, col := range app.activeSQLTab().result.Columns {
 			need = append(need, app.sqlHeaderWidth(c, col.Name, col.Type))
 		}
 	}, 100, 100)
@@ -623,7 +661,7 @@ func TestSQLRowNumberWidthFollowsDigits(t *testing.T) {
 	for i := range rows {
 		rows[i] = []string{strconv.Itoa(i + 1), "x"}
 	}
-	app.sql.result.Rows, app.sql.result.Page, app.sql.result.PageSize = rows, 1, 12
+	app.activeSQLTab().result.Rows, app.activeSQLTab().result.Page, app.activeSQLTab().result.PageSize = rows, 1, 12
 	tt.Frame()
 	twoDigits := app.sqlResultColumns()[0].Width
 	if twoDigits <= oneDigit {
@@ -637,7 +675,7 @@ func TestSQLRowNumberWidthFollowsDigits(t *testing.T) {
 	for i := range rows {
 		rows[i] = []string{strconv.Itoa(i + 1), "x"}
 	}
-	app.sql.result.Rows, app.sql.result.Page, app.sql.result.PageSize = rows, 1, 120
+	app.activeSQLTab().result.Rows, app.activeSQLTab().result.Page, app.activeSQLTab().result.PageSize = rows, 1, 120
 	tt.Frame()
 	threeDigits := app.sqlResultColumns()[0].Width
 	if threeDigits <= twoDigits {

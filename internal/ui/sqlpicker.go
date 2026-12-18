@@ -30,9 +30,14 @@ type sqlSortPickerState struct {
 type sqlFieldPickerOptions struct {
 	Key         string
 	Label       string
+	Caption     string
 	Placeholder string
 	Value       *string
 	Width       float32
+	// Grow and MinWidth size the composite box inside the condition row; MinWidth keeps
+	// the input usable when the window is at its minimum width.
+	Grow     float32
+	MinWidth float32
 	// When Picker is non-empty, a button is drawn on the left; the value is "where" (open advanced condition) or "order" (open sort panel).
 	Picker string
 	// Icon is the button's icon.
@@ -40,17 +45,20 @@ type sqlFieldPickerOptions struct {
 }
 
 // sqlQueryFieldFrame builds the shared composite box used by the query bar controls (Fields / WHERE / ORDER BY):
-// a 34px high surface box with the same padding, radius, border, and leading 24x24 icon button.
-// buildContent draws the control inside the box; when icon is nil the box has no leading button.
-func (a *App) sqlQueryFieldFrame(c *myui.Context, key string, icon func() *myui.SVG, iconLabel string, buildContent func() myui.Element) (myui.Element, myui.Element, myui.Element) {
+// a 36px inset box with a leading accent icon tile, a small caption and the control itself.
+// buildContent draws the control inside the box; when icon is nil the box has no leading tile.
+func (a *App) sqlQueryFieldFrame(c *myui.Context, key string, icon func() *myui.SVG, iconLabel, caption string, buildContent func() myui.Element) (myui.Element, myui.Element, myui.Element) {
 	t := c.Theme()
-	field := myui.Row(c).Key(key).AlignItems(myui.Center).Gap(8).Height(34).
-		Padding(0, 6).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
+	field := myui.Row(c).Key(key).AlignItems(myui.Center).Gap(t.Space(1)).Height(sqlControlHeight).
+		Padding(0, t.Space(1.25)).Radius(t.Radius).Background(t.Background).Border(1, t.Border).
 		Transition(motionColor)
 	var iconBtn, content myui.Element
 	field.Children(func() {
 		if icon != nil {
-			iconBtn = a.sqlFieldPickerButton(c, icon, iconLabel)
+			iconBtn = sqlFieldPickerButton(c, icon, iconLabel)
+		}
+		if caption != "" {
+			sqlCardCaption(c, caption)
 		}
 		content = buildContent()
 	})
@@ -70,12 +78,19 @@ func (a *App) sqlQueryField(c *myui.Context, opts sqlFieldPickerOptions) (myui.E
 	if opts.Picker != "" && opts.Icon != nil {
 		iconFn = opts.Icon
 	}
-	field, icon, input := a.sqlQueryFieldFrame(c, opts.Key, iconFn, label, func() myui.Element {
-		return myui.TextInputBase(c, opts.Value).FontSize(12).Grow(1).
+	caption := opts.Caption
+	if caption == "" {
+		caption = opts.Label
+	}
+	field, icon, input := a.sqlQueryFieldFrame(c, opts.Key, iconFn, label, caption, func() myui.Element {
+		return myui.TextInputBase(c, opts.Value).FontSize(12).Grow(1).Shrink(1).MinWidth(0).
 			Placeholder(opts.Placeholder).Label(opts.Label)
 	})
 	if opts.Width > 0 {
-		field.Width(opts.Width)
+		field.Width(opts.Width).Shrink(0)
+	}
+	if opts.Grow > 0 {
+		field.Grow(opts.Grow).Shrink(1).MinWidth(opts.MinWidth)
 	}
 	if iconFn != nil && icon.Clicked() {
 		switch opts.Picker {
@@ -90,7 +105,7 @@ func (a *App) sqlQueryField(c *myui.Context, opts sqlFieldPickerOptions) (myui.E
 		}
 	}
 	// Highlight the border when the input is focused or the sort panel is open, consistent with the dbx query bar.
-	if input.Focused() || (opts.Picker == "order" && s.sortPicker.open) {
+	if input.Focused() || (opts.Picker == "order" && s.sortPicker.open) || (opts.Picker != "order" && opts.Picker != "" && s.filter.open) {
 		field.Border(1, t.Accent)
 	}
 	if field.Clicked() {
@@ -99,11 +114,11 @@ func (a *App) sqlQueryField(c *myui.Context, opts sqlFieldPickerOptions) (myui.E
 	return field, input, icon
 }
 
-// sqlFieldPickerButton draws the icon button on the left of the query bar (with border and hover background).
-func (a *App) sqlFieldPickerButton(c *myui.Context, icon func() *myui.SVG, label string) myui.Element {
+// sqlFieldPickerButton draws the leading icon tile of a query bar control.
+func sqlFieldPickerButton(c *myui.Context, icon func() *myui.SVG, label string) myui.Element {
 	t := c.Theme()
-	btn := myui.Row(c).Width(24).Height(24).AlignItems(myui.Center).Justify(myui.Center).
-		Radius(t.Radius).Border(1, t.Border).Background(t.Surface).
+	btn := myui.Row(c).Size(24, 24).AlignItems(myui.Center).Justify(myui.Center).
+		Radius(max(t.Radius-2, 4)).Background(t.Accent.Alpha(0.12)).
 		KeepFocus().Cursor(myui.CursorPointer).Label(label).Tooltip(label).
 		Transition(motionColor)
 	btn.Children(func() {
@@ -111,9 +126,9 @@ func (a *App) sqlFieldPickerButton(c *myui.Context, icon func() *myui.SVG, label
 	})
 	switch {
 	case btn.Pressed():
-		btn.Background(t.SurfacePressed)
+		btn.Background(t.Accent.Alpha(0.28))
 	case btn.Hovered():
-		btn.Background(t.SurfaceHover)
+		btn.Background(t.Accent.Alpha(0.20))
 	}
 	return btn
 }

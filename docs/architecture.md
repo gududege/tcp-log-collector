@@ -133,6 +133,7 @@ SQL Explorer（UI 线程）
 - 只读连接设置 `cache_size(-16384)`、`temp_store(memory)`，避免大库重复扫描回落到 OS 与临时文件。
 - 单页行数上限 5000，并受 Settings `sql_explorer.max_rows` 进一步收窄。
 - 数据库文件名只允许基名（防止路径穿越）；打开前检查文件存在。
+- Advanced 编辑器在 UI 线程按顶层分号/空行拆句并按光标定位当前语句，逐条调用同一 RunSQLPage 执行到各自结果 tab；每个 tab 以稳定 ID + runSeq 丢弃已关闭/过期 tab 的异步结果，结果 tab 只切换结果/分页/视图状态，不改变查询工作区；结果 tab 条支持横向滚动。Basic 使用独立的单结果 `basicResult`（无结果 tab、无拖拽分隔），Basic 查询不会覆盖 Advanced tabs；Advanced 允许零个结果 tab（结果 Card 显示「尚未执行」空状态），不再隐式从 Basic 生成 tab；Advanced 下切换文件/表只刷新表元数据，不改写 Basic 的 WHERE/字段/SQL；结果摘要（状态点/spinner、耗时、列数、行数、页码）位于结果 Card 标题栏，底部状态 Card 与结果 Card 分离，单行依次呈现只读 SQL statement 内嵌框（含复制，Basic 另有编辑按钮）、自动刷新、页面选择器与当前页导出；Advanced 状态 Card 只显示激活 tab 的已执行语句快照并支持点击复制，Basic 状态 Card SQL 点击打开弹窗；保存/加载查询按 kind（basic/advanced）分开列表与命名空间，加载弹层只显示当前模式 kind 的查询，加载时按 kind 分发并在需要时切换模式（Advanced 保存全部草稿、加载仅替换草稿并等待用户点击查询按钮）；弹窗编辑不回写查询条，`Query in new tab` 将草稿追加到 Advanced 编辑器末尾并新建 tab 执行。SQL 工作区快照（模式、Basic 条件、Advanced 草稿，不含结果/tabs）经防抖后台保存并通过单一 FIFO 队列顺序写入 `config.json → sql_session`，切页/退出时 flush 并等待队列写入最新快照。
 
 ### 3.4 PLC 变量链路（Variables 页）
 
@@ -258,7 +259,8 @@ type Controller interface {
     RunSQLPage(...) (QueryResult, error)
     Tables(...) ([]string, error)
     TableColumns(...) ([]TableColumn, error)
-    SaveQuery(...) error
+    SaveQuery(kind, name, stmt) error
+    DeleteSavedQuery(kind, name) error
     SavedQueries(...) ([]SavedQuery, error)
     Settings() Settings
     SaveSettings(Settings) error
@@ -386,7 +388,7 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `App` 是 `config.json` 的完整结构；`Connections`、`SavedQueries` 内嵌。
 - `Default()`、`Normalize()`、`NormalizeAll()` 负责默认值、回退与版本升级；`Save` 原子写（`.tmp` + rename）。
 - `Paths` 固定 `<exe>/data`、`app-logs`、`logs`；`Ensure` 创建目录。
-- `connections.go` 负责连接校验、默认值、种子连接、ID 生成；`queries.go` 负责常用查询校验/排序/去重。
+- `connections.go` 负责连接校验、默认值、种子连接、ID 生成；`queries.go` 负责常用查询校验/排序/去重、按 `kind`（basic/advanced）分命名空间与旧配置空 kind 迁移为 basic。
 - `variables.go` 定义 Variables 段（tabs/connections/variables）、Normalize 修复（tab/连接/变量默认与重名、类型白名单、周期非负）与严格 Validate；`FindDuplicateTarget/FindDuplicateConnName` 支撑 UI 内联查重（目标 = 协议 + 主机/rack/slot 或 endpoint，主机大小写不敏感）。
 
 ### 5.9 `internal/i18n`
@@ -403,9 +405,10 @@ file:<path>?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)
 - `appearance.go`：主题色调色板推导、明暗模式、字体/字重/行高/密度。
 - `motion.go`：动效时长与预设（`ElementTransition`/`ContentTransition`/`FollowAnimation`/绘制高亮），仅 paint-time，见 §9。
 - 页面文件：`dashboard.go`、`connections.go`、`logviewer.go`、`sqlexplorer.go`、`settings.go`、`protocols.go`、`variables.go`（PLC 变量页：浏览器式 tab 条、连接卡片、变量网格、防抖保存与切页 flush）、`variables_browse.go`（OPC UA 浏览弹窗：懒加载树、类型解析回填）；`settings.go` 内含通用 / 采集与存储 / SQL / 外观 / 关于五个分类，关于页展示版本与仓库链接。
-- SQL 子组件：`sqlfields.go`（字段多选 + 拖动排序：`fieldOrder` 是下拉与 SELECT 列表共用的列顺序，拖动经 `ListState.Reorder` 落地并即时重写语句；编辑器里手写的列顺序经 `parseSQLSelectState` 反填回下拉；触发框复用 `sqlpicker.go` 的复合框）、`sqlstatement.go`（语句构建/解析、子句换行格式化与单行折叠）、`sqlcomplete.go`（补全）、`sqlfilter.go`（高级条件：按 SQL 优先级解析 AND/OR 树，仅接受可无损扁平化的冗余括号，复杂分组解析失败回退）、`sqlpicker.go`（查询条复合框与排序面板）、`sqlqueries.go`（保存/加载/二次确认删除）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
+- `workspace.go`：跨页面共用视觉构件（`captionText`、`iconTile`、`sectionHead`/`sectionHeadTrailing`、`statusChip`、`tagChip`、`accentButton`/`secondaryButton`/`dangerButton`/`ghostButton`/`compactButton`、`progressTrack`、`sparkline`、`definition`、`metric`、`noticeStrip`；页面卡片由 `widgets.go` 的 `card` 提供）；Dashboard/Connections/Log Viewer/Variables/Settings 五个页面统一为「页头/工具栏卡 + 内容卡」层级、图标块、加粗弱化小标题、36 DIP 工具控件、强调色胶囊导航与主按钮。Dashboard 维持会话内 `ReceivedRate` 采样（`dashRateSamples=240`，约 2 分钟）供迷你折线绘制，队列占用进度条按 80%/95% 切换 Warning/Danger；Connections 左侧连接卡（状态胶囊 + 目标地址），右侧编辑体按连接 ID keyed 切换；Log Viewer 工具栏收进卡片，详情卡顶部显示来源/时间/种类标签且保留 ASCII/HEX 同容器可选择；Variables 与 Settings 使用与 SQL 结果 tab 一致的强调色胶囊导航；Settings 分类面板为带图标小标题的卡片，保存为主按钮、消息为提示条。
+- SQL 子组件：`sqlstyle.go`（SQL Explorer 视觉构件：图标块与小标题委托 `workspace.go`，主查询按钮使用独立强调色样式并在窗口失焦时保持强调色，另有内联提示条、键帽、空状态）、`sqlhighlight.go`（两个 SQL 编辑器的主题三色语法高亮：复用 `sqlScanTokens` 扫描、byte→rune 偏移转换、关键字集合与 `sqlColumnByName` 字段识别、支持双引号与 `t.col` 限定列，生成 `myui.TextRange`，不改变文本布局）、`sqlfields.go`（字段多选 + 拖动排序：`fieldOrder` 是下拉与 SELECT 列表共用的列顺序，拖动经 `ListState.Reorder` 落地并即时重写语句；编辑器里手写的列顺序经 `parseSQLSelectState` 反填回下拉；触发框复用 `sqlpicker.go` 的复合框）、`sqlstatement.go`（语句构建/解析、子句换行格式化与单行折叠、顶层分号/空行拆句与当前光标语句定位、From 表名提取、按光标提取当前词并生成字段/关键字/操作符候选）、`sqlcomplete.go`（补全：多行弹窗与 Advanced 编辑器共用，按真实光标替换当前词并通过 `SetTextSelection` 将光标落在词尾，Tab/Enter 接受）、`sqlresulttabs.go`（Basic 单结果 `basicResult` 与 Advanced 结果 tabs 分离；tabs 状态与可横向滚动的药丸式 tab 条：默认「表名 + 数字后缀」命名、双击内联重命名、所有 tab 可关闭且允许零个（无 tab 时隐藏 tab 条/结果 Card 显示空状态提示）、按 tab 的异步运行序号与表格视图状态；Advanced 查询在无激活 tab 时自动新建一个；模式感知的当前结果与按 ID 解析同时覆盖两者）、`sqlsession.go`（SQL 工作区快照与 `sql_session` 持久化：Basic 条件/字段顺序/limit、Advanced 草稿、当前模式；防抖后台保存经单一 FIFO 队列串行写入、切页与 `App.Stop` flush 等待队列；不序列化结果/页/tab）、`sqlfilter.go`（高级条件：按 SQL 优先级解析 AND/OR 树，仅接受可无损扁平化的冗余括号，复杂分组解析失败回退）、`sqlpicker.go`（查询条复合框与排序面板）、`sqlqueries.go`（按 Basic/Advanced kind 保存、过滤加载、按 kind+name 删除与二次确认；旧记录空 kind 视为 basic；Advanced 加载仅替换草稿不自动执行）、`sqlexport.go`（CSV/XLSX/JSON/Markdown）。
 - 通用控件与格式化：`widgets.go`、`dataview.go`。
-- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗；`motion_test.go` 覆盖页面/弹层/计数/日志跟随/变量高亮动效；`layout_width_test.go`、`table_layout_test.go`、`sqlfieldorder_test.go` 覆盖宽屏内容上限、表格布局与字段拖动排序。
+- 无窗口测试：`mygo_verify_test.go` 验证虚拟列表、剪贴板、多行输入（含输入法）；`view_test.go` 渲染七个页面与 Settings 的 About 版本/仓库链接；`dashboard_refresh_test.go` 覆盖刷新续约与速率历史采样上限；`sqlsession_test.go` 覆盖工作区恢复、快照排除结果/tab、防抖保存与切页/Stop flush、Query in new tab 追加、零 tab 空状态与自动刷新；`sqladvanced_test.go`、`sqladvanced_tabs_test.go` 覆盖多语句拆分/光标语句/表名提取、补全、Advanced 查询与 tab、模式切换保留 Basic、Advanced 切表/文件仅刷新元数据；`sqlstatus_test.go` 覆盖状态 Card、结果 tab、保存/加载 kind 隔离与 Advanced 加载不自动执行；`sqlhighlight_test.go`、`sqlstyle_test.go` 覆盖语法高亮与样式；`variables_test.go` 覆盖 tab/连接/变量增删改、目标查重、保存阻塞、删除防抖与浏览弹窗；`motion_test.go` 覆盖页面/弹层/计数/日志跟随/变量高亮动效；`layout_width_test.go`、`table_layout_test.go`、`sqlfieldorder_test.go` 覆盖宽屏内容上限、表格布局与字段拖动排序。
 
 UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`）回到 UI 线程，并在停止后丢弃迟到结果。
 
@@ -491,15 +494,15 @@ UI 状态只在 UI 线程读写；后台回调通过 `runUI`（`window.Update`�
 
 ## 9. UI 架构
 
-- 外壳：`sidebar.NewShell`，左侧导航 + 顶部标题 + 主内容 + 底部状态栏；窗口最小 1100×640。内容宽度按页面区分（`contentCap`）：Dashboard/Log Viewer/SQL Explorer 随窗口铺满（列表与表格每多一 DIP 都有用），Connections/Settings/Variables/Protocols 保持 1280 DIP 上限（表单与长文可读性），上限列左对齐以对齐标题栏。SQL 查询条件网格另有 `Rem(72)` 上限，避免超宽屏把下拉框拉成条状；其上的语句输入与下方的结果表仍铺满。
+- 外壳：`sidebar.NewShell`，左侧导航 + 顶部标题 + 主内容 + 底部状态栏；窗口最小 1100×640。内容宽度按页面区分（`contentCap`）：Dashboard/Log Viewer/SQL Explorer 随窗口铺满（列表与表格每多一 DIP 都有用），Connections/Settings/Variables/Protocols 保持 1280 DIP 上限（表单与长文可读性），上限列左对齐以对齐标题栏；主内容与页面容器设置 `MinWidth(0)`，宽结果表在最小窗口宽度下由表格自身横向滚动而不是撑宽整页。SQL Explorer 顶部工作区 Card 为与条件框同款的带图标/内联标签复合下拉（可见提示符加粗大写 DATABASE / TABLE，无障碍名称本地化）+ 右侧加载/保存查询 + Basic/Advanced 模式开关；Basic 查询 Card 为一行 FIELDS / WHERE / ORDER BY 复合框（内联图标与标签；ORDER BY 权重更低并设最大宽度）+ 主「查询」按钮；两卡输入框、按钮与分段开关统一 36 DIP 高、垂直居中、左右边缘对齐；Basic/Advanced 主「查询」按钮使用独立绘制的主按钮样式，窗口失焦时保持主题强调色；结果 Card 顶部标题栏含结果标题、Advanced 药丸式结果 tabs 与结果摘要（状态点/spinner + 耗时/列数/行数/页码），底部状态 Card 分离并单行依次为只读 SQL statement 内嵌框（复制 + Basic 编辑按钮）→ 自动刷新 → 页面选择器药丸组（LIMIT/翻页/跳页）→ 导出。Basic 使用固定纵向布局（无分隔器、无结果 tab）：查询 Card → 结果 Card → 底部状态 Card；Advanced 查询 Card 顶部为工具栏（SQL 编辑器标题、Ctrl+Enter 键帽提示、查询所有/在新页面中查询/主查询按钮），下方为带行号 gutter 的内嵌编辑区；Advanced 内嵌编辑器与 Basic 编辑弹窗复用 `sqlHighlightRanges` 为 TextArea 提供 `TextRanges` 主题三色语法高亮；Advanced 的查询 Card 与结果 Card 之间使用分隔器间距并裁剪编辑卡内容，底部状态 Card 固定在分隔区下方。
 - 页面状态集中在 `ui.App` 的 `dash/conn/logs/sql/proto/set` 结构体，所有字段只在 UI 线程访问。
 - 数据刷新：
   - Dashboard/状态栏：500ms 节流，`c.After` 续约；
   - Log Viewer：200ms 轮询增量；
-  - SQL：250ms 心跳驱动自动刷新与去抖查询；
+  - SQL：250ms 心跳驱动 Basic 去抖查询、自动刷新（Basic 刷新 Basic，Advanced 刷新激活 tab）与工作区会话防抖保存；
   - 最小化时 mygo 持帧，轮询暂停；恢复后首帧立即补一次。
 - 外观：`Theme` 回调每帧执行，主题色/字体/密度叠加在 Onevra 基础主题上；明暗模式通过 `mygo.Theme.SetSource` 影响原生 chrome。
-- 动效：集中在 `internal/ui/motion.go` 的命名时长与预设。只使用 MyGo 的 paint-time 机制——`ElementTransition`（颜色与 Enter/Exit）、`ContentTransition`（数字/文本/图标）、`ListState.FollowAnimation`、`Draw`+`Painter.AnimationFrame`——动画帧不重建 view、不做布局动画；无常驻 `Loop`/ticker，所有动画 ≤400ms 且必然停止。系统“减少动态效果”由 MyGo 自动尊重，手写的值高亮在 view 中检查 `c.Preferences().ReduceMotion`。页面切换为纯淡入淡出（不位移：Enter 的位姿会让点击目标在最初几帧偏离布局，靠近窗口边缘时可能点错）；侧边栏/分段控件/连接列表等“背景与文字色同时翻转”的选中态保持瞬时，避免半透明背景上的对比度空窗。
+- 动效：集中在 `internal/ui/motion.go` 的命名时长与预设。只使用 MyGo 的 paint-time 机制——`ElementTransition`（颜色与 Enter/Exit）、`ContentTransition`（数字/文本/图标）、`ListState.FollowAnimation`、`Draw`+`Painter.AnimationFrame`——动画帧不重建 view、不做布局动画；无常驻 `Loop`/ticker，所有动画 ≤400ms 且必然停止。系统“减少动态效果”由 MyGo 自动尊重，手写的值高亮在 view 中检查 `c.Preferences().ReduceMotion`。页面切换为纯淡入淡出（不位移：Enter 的位姿会让点击目标在最初几帧偏离布局，靠近窗口边缘时可能点错）；原位置替换的内容面板（Variables/Settings tab 内容、Connections 编辑体、Log Viewer 详情、空状态）使用仅 Enter 的 `motionSwap`：mygo 0.11 中带 Exit 的旧元素在淡出结束前仍留在指针树里，会吞掉新出现控件的点击，因此这些面板不保留退出副本；按钮悬停/按下、列表项选中、状态胶囊使用颜色过渡，指标数字使用 `motionRoll`，日志跟随使用 `FollowAnimation`。侧边栏/分段控件/连接列表等“背景与文字色同时翻转”的选中态保持瞬时，避免半透明背景上的对比度空窗。
 - i18n：页面文案全部通过 `a.t(key)`；语言切换即时重建本地化下拉选项与窗口标签。i18n 只覆盖 UI 文案，CLI、日志、错误与代码注释统一英文。
 - About：`ui.Options.Version` 由 `main.go` 的 `version` 传入；`settingsAboutView` 只读展示版本与 `RepositoryURL`（`myui.Link` 打开系统浏览器）。构建配置不得覆盖该值。
 

@@ -54,6 +54,16 @@ var (
 		Exit:     &myui.Motion{},
 	}
 
+	// motionSwap fades newly shown content in, without an Exit: the panel it
+	// replaces goes at once instead of lingering over the new one. An exiting
+	// copy stays in the pointer tree until its fade ends, which would swallow
+	// clicks aimed at the controls that just appeared.
+	motionSwap = myui.ElementTransition{
+		Duration: motionBase,
+		Colors:   true, // see motionFade
+		Enter:    &myui.Motion{},
+	}
+
 	// motionPop opens an anchored panel from the edge nearest its anchor, and
 	// closes it a little faster, as a popup does.
 	motionPop = myui.ElementTransition{

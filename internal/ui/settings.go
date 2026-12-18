@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	myui "github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"tcp-log-collector/internal/config"
 	"tcp-log-collector/internal/i18n"
@@ -170,19 +171,14 @@ func (a *App) settingsView(c *myui.Context) {
 
 	t := c.Theme()
 	myui.Column(c).Fill().Grow(1).Gap(t.Space(2)).Children(func() {
-		myui.Tabs(c, &s.tab,
-			a.t(Label_SettingsTab_General),
-			a.t(Label_SettingsTab_Collection),
-			a.t(Label_SettingsTab_SQL),
-			a.t(Label_SettingsTab_Appearance),
-			a.t(Label_SettingsTab_About),
-		)
+		a.settingsTabBar(c)
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
 			myui.Column(c).Gap(t.Space(2)).Children(func() {
-				// Keyed by tab: switching crossfades the panel. Messages stay outside
-				// it, so a save result does not fade with the tab.
+				// Keyed by tab: switching fades the panel in without leaving the
+				// old copy over the new controls. Messages stay outside it, so a
+				// save result does not fade with the tab.
 				body := myui.Column(c).Key(s.tab).FillWidth().Gap(t.Space(2)).
-					Transition(motionFade)
+					Transition(motionSwap)
 				body.Children(func() {
 					switch s.tab {
 					case 0:
@@ -203,12 +199,60 @@ func (a *App) settingsView(c *myui.Context) {
 	})
 }
 
+// settingsTabBar is the settings navigation: accent pills with an icon each,
+// the same shape as the SQL result tabs and the Variables tabs.
+func (a *App) settingsTabBar(c *myui.Context) {
+	s := &a.set
+	t := c.Theme()
+	tabs := []struct {
+		key  string
+		icon *myui.SVG
+	}{
+		{Label_SettingsTab_General, lucide.Settings2()},
+		{Label_SettingsTab_Collection, lucide.HardDrive()},
+		{Label_SettingsTab_SQL, lucide.Database()},
+		{Label_SettingsTab_Appearance, lucide.Palette()},
+		{Label_SettingsTab_About, lucide.Info()},
+	}
+	myui.Row(c).FillWidth().Gap(t.Space(0.5)).AlignItems(myui.Center).Children(func() {
+		for i, tab := range tabs {
+			i := i
+			active := s.tab == i
+			pill := myui.ButtonBase(c).Label(a.t(tab.key)).
+				Gap(t.Space(1)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Radius).
+				AlignItems(myui.Center).Transition(motionColor)
+			switch {
+			case active:
+				pill.Background(t.Accent.Alpha(0.14))
+			case pill.Hovered():
+				pill.Background(t.SurfaceHover)
+			}
+			if pill.Clicked() {
+				s.tab = i
+			}
+			pill.Children(func() {
+				color := t.TextMuted
+				if active {
+					color = t.Accent
+				}
+				myui.Icon(c, tab.icon).Size(14, 14).TextColor(color).Shrink(0)
+				txt := myui.Text(c, a.t(tab.key)).FontSize(t.FontSize - 1).SingleLine()
+				if active {
+					txt.Bold().TextColor(t.Accent)
+				} else {
+					txt.TextColor(t.TextMuted)
+				}
+			})
+		}
+	})
+}
+
 // settingsGeneralView: language and autostart (both apply immediately).
 func (a *App) settingsGeneralView(c *myui.Context) {
 	s := &a.set
 	t := c.Theme()
-	sectionTitle(c, a.t(Label_Section_Startup))
 	card(c, func() {
+		sectionHead(c, lucide.Power(), a.t(Label_Section_Startup))
 		optionForm(c, func() {
 			optionFieldDescription(c, a.t(Label_Field_Language), a.t(Msg_AppliedImmediately_Language), func() myui.Element {
 				return naturalRow(c, func() {
@@ -235,8 +279,8 @@ func (a *App) settingsGeneralView(c *myui.Context) {
 		}
 	})
 
-	sectionTitle(c, a.t(Label_Section_DataRetention))
 	card(c, func() {
+		sectionHead(c, lucide.Archive(), a.t(Label_Section_DataRetention))
 		mutedText(c, a.t(Hint_DataRetention)).FontSize(t.FontSize - 2)
 	})
 }
@@ -245,8 +289,8 @@ func (a *App) settingsGeneralView(c *myui.Context) {
 func (a *App) settingsCollectionView(c *myui.Context) {
 	s := &a.set
 	t := c.Theme()
-	sectionTitle(c, a.t(Label_Section_QueueBatch))
 	card(c, func() {
+		sectionHead(c, lucide.Layers(), a.t(Label_Section_QueueBatch))
 		optionForm(c, func() {
 			optionFieldError(c, a.t(Label_Field_QueueSize), s.fieldErr["queue_size"], func() myui.Element {
 				return myui.TextInput(c, &s.queueSize).Label(a.t(Label_Field_QueueSize))
@@ -263,8 +307,8 @@ func (a *App) settingsCollectionView(c *myui.Context) {
 		})
 	})
 
-	sectionTitle(c, a.t(Label_Section_Rotation))
 	card(c, func() {
+		sectionHead(c, lucide.CalendarClock(), a.t(Label_Section_Rotation))
 		optionForm(c, func() {
 			optionFieldError(c, a.t(Label_Field_CronFormat), s.fieldErr["cron"], func() myui.Element {
 				return myui.TextInput(c, &s.cron).Label(a.t(Label_Field_Cron)).Placeholder("0 0 1 * *")
@@ -276,8 +320,8 @@ func (a *App) settingsCollectionView(c *myui.Context) {
 		mutedText(c, a.t(Hint_CronValidation)).FontSize(t.FontSize - 2)
 	})
 
-	sectionTitle(c, a.t(Label_Section_AppLog))
 	card(c, func() {
+		sectionHead(c, lucide.ScrollText(), a.t(Label_Section_AppLog))
 		optionForm(c, func() {
 			optionField(c, a.t(Label_Field_LogLevelRestart), func() myui.Element {
 				sel := myui.Select(c, &s.logLevelSel, a.logLevelLabels()).
@@ -295,8 +339,8 @@ func (a *App) settingsCollectionView(c *myui.Context) {
 
 	// Log Viewer row limit: applies to both the list and the Hub ring buffer; once exceeded, the oldest rows
 	// are removed from the table and memory; applies immediately after saving, no restart needed.
-	sectionTitle(c, a.t(Label_Section_LogViewer))
 	card(c, func() {
+		sectionHead(c, lucide.List(), a.t(Label_Section_LogViewer))
 		optionForm(c, func() {
 			optionFieldError(c, a.t(Label_Field_LogViewerRows), s.fieldErr["log_viewer_rows"], func() myui.Element {
 				return myui.TextInput(c, &s.logViewerRows).Label(a.t(Label_Field_LogViewerRows))
@@ -311,8 +355,8 @@ func (a *App) settingsCollectionView(c *myui.Context) {
 // settingsSQLView: SQL timeout and max rows (take effect after saving).
 func (a *App) settingsSQLView(c *myui.Context) {
 	s := &a.set
-	sectionTitle(c, a.t(Label_Page_SQLExplorer))
 	card(c, func() {
+		sectionHead(c, lucide.Database(), a.t(Label_Page_SQLExplorer))
 		optionForm(c, func() {
 			optionFieldError(c, a.t(Label_Field_SQLTimeoutSec), s.fieldErr["sql_timeout"], func() myui.Element {
 				return myui.TextInput(c, &s.sqlTimeout).Label(a.t(Label_Field_SQLTimeout))
@@ -326,12 +370,13 @@ func (a *App) settingsSQLView(c *myui.Context) {
 }
 
 // settingsSaveBar provides save/reload buttons (shown only for save-based categories).
+// Save is the accent primary action; Reload is the bordered secondary.
 func (a *App) settingsSaveBar(c *myui.Context) {
-	myui.Row(c).Gap(c.Theme().Space(2)).AlignItems(myui.Center).Children(func() {
-		if actionButton(c, a.t(Label_Button_SaveSettings)).Clicked() {
+	myui.Row(c).FillWidth().Gap(c.Theme().Space(1.5)).AlignItems(myui.Center).Children(func() {
+		if accentButton(c, a.t(Label_Button_SaveSettings), lucide.Save()).Clicked() {
 			a.saveSettings()
 		}
-		if actionButton(c, a.t(Label_Button_Reload)).Clicked() {
+		if secondaryButton(c, a.t(Label_Button_Reload), lucide.RotateCcw()).Clicked() {
 			a.loadSettings()
 		}
 	})
@@ -340,13 +385,11 @@ func (a *App) settingsSaveBar(c *myui.Context) {
 // settingsMessages shows unified error/success messages at the bottom of the page.
 func (a *App) settingsMessages(c *myui.Context) {
 	s := &a.set
-	t := c.Theme()
 	if s.err != "" {
-		myui.Text(c, s.err).FontSize(t.FontSize - 1).TextColor(t.Danger).Wrap().
-			Role(myui.RoleAlert)
+		noticeStrip(c, s.err, true)
 	}
 	if s.msg != "" {
-		myui.Text(c, s.msg).FontSize(t.FontSize - 1).TextColor(t.Success).Wrap()
+		noticeStrip(c, s.msg, false)
 	}
 }
 
@@ -354,8 +397,8 @@ func (a *App) settingsMessages(c *myui.Context) {
 func (a *App) settingsAppearanceView(c *myui.Context) {
 	s := &a.set
 	t := c.Theme()
-	sectionTitle(c, a.t(Label_Section_Appearance))
 	card(c, func() {
+		sectionHead(c, lucide.Palette(), a.t(Label_Section_Appearance))
 		optionForm(c, func() {
 			// Theme color: circular swatches; clicking switches immediately and persists.
 			optionField(c, a.t(Label_Field_ThemeColor), func() myui.Element {
@@ -366,7 +409,7 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 							hex = tc.Dark
 						}
 						swatch := myui.Button(c, "").Label(a.t(tc.Name)).
-							Size(24, 24).Padding(0).Radius(12).
+							Size(28, 28).Padding(0).Radius(14).
 							Background(myui.Hex(hex)).Transition(motionColor)
 						if s.themeColorIdx == i {
 							swatch.BorderWidth(2, 2, 2, 2).BorderColor(t.Text)
@@ -428,8 +471,8 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 		})
 	})
 
-	sectionTitle(c, a.t(Label_Section_Interface))
 	card(c, func() {
+		sectionHead(c, lucide.LayoutGrid(), a.t(Label_Section_Interface))
 		optionForm(c, func() {
 			optionField(c, a.t(Label_Field_Density), func() myui.Element {
 				densityIdx := densityIndex(s.ui.Density)
@@ -498,20 +541,26 @@ func (a *App) settingsAppearanceView(c *myui.Context) {
 // settingsAboutView shows the application version and public repository.
 func (a *App) settingsAboutView(c *myui.Context) {
 	t := c.Theme()
-	sectionTitle(c, a.t(Label_Section_About))
 	card(c, func() {
-		myui.Column(c).Gap(t.Space(2)).Children(func() {
-			myui.Text(c, a.t(Label_About_Project)).FontSize(t.FontSize + 2).Bold()
-			optionForm(c, func() {
-				optionField(c, a.t(Label_About_Version), func() myui.Element {
-					return naturalRow(c, func() {
-						myui.Text(c, a.version)
-					})
+		sectionHead(c, lucide.Info(), a.t(Label_Section_About))
+		// Brand row: the app icon beside its name and version, as a product card.
+		myui.Row(c).FillWidth().AlignItems(myui.Center).Gap(t.Space(1.5)).Children(func() {
+			if src := AppIconSource(); src != nil {
+				myui.Image(c, src).Size(40, 40).Fit(myui.Contain).Shrink(0)
+			} else {
+				iconTile(c, lucide.ScrollText(), 40, 20)
+			}
+			myui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
+				myui.Text(c, a.t(Label_About_Project)).FontSize(t.FontSize + 2).FontWeight(600).SingleLine()
+				myui.Row(c).AlignItems(myui.Center).Children(func() {
+					tagChip(c, a.version)
 				})
-				optionField(c, a.t(Label_About_Repository), func() myui.Element {
-					return naturalRow(c, func() {
-						myui.Link(c, RepositoryURL, RepositoryURL)
-					})
+			})
+		})
+		optionForm(c, func() {
+			optionField(c, a.t(Label_About_Repository), func() myui.Element {
+				return naturalRow(c, func() {
+					myui.Link(c, RepositoryURL, RepositoryURL)
 				})
 			})
 		})

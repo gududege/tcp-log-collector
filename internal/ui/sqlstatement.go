@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // This file handles whole statements in the SQL editor: splitting clauses, parsing mappable clauses back
@@ -15,6 +16,14 @@ var sqlStatementKeywords = []string{
 	"LIMIT", "OFFSET", "AND", "OR", "NOT", "LIKE", "IN", "BETWEEN",
 	"IS NULL", "IS NOT NULL", "ASC", "DESC",
 	"COUNT", "SUM", "MIN", "MAX", "AVG",
+}
+
+// sqlStatementOperators are the SQL operator candidates for statement-level completion. Several also
+// appear among the keywords; sqlFilterCandidatesN deduplicates them while keeping the first position.
+var sqlStatementOperators = []string{
+	"=", "<>", "!=", ">", ">=", "<", "<=",
+	"LIKE", "NOT LIKE", "IN", "NOT IN", "BETWEEN", "NOT BETWEEN",
+	"IS NULL", "IS NOT NULL",
 }
 
 // sqlToken is a word or punctuation mark in a statement; Start/End are byte offsets.
@@ -355,26 +364,11 @@ func sqlLimitComma(body string) (offset, count int, ok bool) {
 	return off, cnt, true
 }
 
-// sqlTrailingWord returns the last word at the end of the text (breaking at whitespace, punctuation, or quotes).
-func sqlTrailingWord(s string) string {
-	start := len(s)
-	for i := len(s) - 1; i >= 0; i-- {
-		if sqlTokenBreak(s[i]) || s[i] == ';' {
-			start = i + 1
-			break
-		}
-		start = i
-	}
-	// If it stops in the middle of a multi-byte character, back up to the start of the next character.
-	for start < len(s) && s[start]&0xC0 == 0x80 {
-		start++
-	}
-	return s[start:]
-}
-
-// sqlStatementReplaceStart returns the starting offset (runes) to be replaced during completion:
-// if the word before the caret actually exists, start from it; otherwise replace only at the caret.
-func sqlStatementReplaceStart(stmt string, caret int, word string) int {
+// sqlStatementWordAt returns the token around the caret in a statement: its starting offset, ending
+// offset and the prefix before the caret (all in runes). Identifiers and comparison-operator runs
+// are separate token classes, so `id>` completes only the `>` and not `id>`; whitespace,
+// parentheses, commas, quotes and other punctuation stop the scan.
+func sqlStatementWordAt(stmt string, caret int) (start, end int, word string) {
 	runes := []rune(stmt)
 	if caret < 0 {
 		caret = 0
@@ -382,42 +376,71 @@ func sqlStatementReplaceStart(stmt string, caret int, word string) int {
 	if caret > len(runes) {
 		caret = len(runes)
 	}
-	if word == "" {
-		return caret
+	if caret == 0 {
+		return caret, caret, ""
 	}
-	start := caret - len([]rune(word))
-	if start < 0 || !strings.HasSuffix(string(runes[:caret]), word) {
-		return caret
+	class := 0 // 1: identifier, 2: operator
+	switch {
+	case isSQLStatementOperatorRune(runes[caret-1]):
+		class = 2
+	case isSQLStatementWordRune(runes[caret-1]):
+		class = 1
+	default:
+		return caret, caret, ""
 	}
-	return start
+	start = caret
+	for start > 0 {
+		r := runes[start-1]
+		if class == 1 && !isSQLStatementWordRune(r) || class == 2 && !isSQLStatementOperatorRune(r) {
+			break
+		}
+		start--
+	}
+	end = caret
+	for end < len(runes) {
+		r := runes[end]
+		if class == 1 && !isSQLStatementWordRune(r) || class == 2 && !isSQLStatementOperatorRune(r) {
+			break
+		}
+		end++
+	}
+	return start, end, string(runes[start:caret])
+}
+
+// isSQLStatementWordRune reports whether r can be part of an unquoted identifier or keyword.
+func isSQLStatementWordRune(r rune) bool {
+	return r == '_' || r == '.' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// isSQLStatementOperatorRune reports whether r is part of a comparison operator token.
+func isSQLStatementOperatorRune(r rune) bool {
+	return r == '=' || r == '<' || r == '>' || r == '!'
 }
 
 // sqlStatementMaxSuggestions is the candidate limit for the SQL statement box.
-// The statement box always suggests "table fields + SQL keywords"; when there are many fields, scroll to view them.
-const sqlStatementMaxSuggestions = 50
+// The statement box suggests "table fields + SQL keywords + SQL operators"; when there are many fields, scroll to view them.
+const sqlStatementMaxSuggestions = 100
 
 // sqlStatementSuggestion provides completion candidates for the SQL statement box.
-// Candidates are always the current table's fields plus SQL keywords, no longer changing dynamically by the clause at the caret;
-// they are still prefix/contains-filtered by the unfinished word before the caret, and that word is replaced upon acceptance.
+// Candidates are always the current table's fields plus SQL keywords and operators, filtered by the
+// unfinished word before the caret; that word is replaced when a candidate is accepted.
 func sqlStatementSuggestion(stmt string, caret int, cols []TableColumn) sqlSuggestion {
-	runes := []rune(stmt)
-	if caret < 0 {
-		caret = 0
-	}
-	if caret > len(runes) {
-		caret = len(runes)
-	}
-	word := sqlTrailingWord(string(runes[:caret]))
-	options := append(sqlColumnNames(cols), sqlStatementKeywords...)
+	start, end, word := sqlStatementWordAt(stmt, caret)
+	options := make([]string, 0, len(cols)+len(sqlStatementKeywords)+len(sqlStatementOperators))
+	options = append(options, sqlColumnNames(cols)...)
+	options = append(options, sqlStatementKeywords...)
+	options = append(options, sqlStatementOperators...)
 	return sqlSuggestion{
-		Stage:   sqlStageFieldsKeywords,
-		Partial: word,
-		Cands:   sqlFilterCandidatesN(options, word, sqlStatementMaxSuggestions),
-		Replace: sqlStatementReplaceStart(stmt, caret, word),
+		Stage:      sqlStageFieldsKeywords,
+		Partial:    word,
+		Cands:      sqlFilterCandidatesN(options, word, sqlStatementMaxSuggestions),
+		Replace:    start,
+		ReplaceEnd: end,
 	}
 }
 
 // sqlInsertAtCursor replaces the content of [start, caret) with choice, returning the new text and new caret.
+// Text after the caret is preserved; the new caret sits at the end of the inserted fragment.
 func sqlInsertAtCursor(text string, start, caret int, choice string) (string, int) {
 	runes := []rune(text)
 	if caret < 0 {
@@ -432,17 +455,25 @@ func sqlInsertAtCursor(text string, start, caret int, choice string) (string, in
 	if start > caret {
 		start = caret
 	}
-	insert := sqlCompletionFragment(runes, start, choice)
+	insert := sqlCompletionFragment(runes, start, caret, choice)
 	out := string(runes[:start]) + insert + string(runes[caret:])
 	return out, start + len([]rune(insert))
 }
 
 // sqlCompletionFragment returns the fragment to write when inserting a completion item: a space is appended
-// after the item as needed, and a space is also added before it if it directly follows a non-whitespace character.
-func sqlCompletionFragment(runes []rune, start int, choice string) string {
+// after the item as needed (unless the text already continues with whitespace or punctuation), and a space
+// is also added before it if it directly follows a non-whitespace character.
+func sqlCompletionFragment(runes []rune, start, end int, choice string) string {
 	insert := choice
 	if !strings.HasSuffix(choice, "(") && !strings.HasSuffix(choice, "*") {
-		insert += " "
+		needsSpace := end >= len(runes)
+		if !needsSpace {
+			next := runes[end]
+			needsSpace = !sqlSpaceRune(next) && next != ',' && next != ')' && next != ';'
+		}
+		if needsSpace {
+			insert += " "
+		}
 	}
 	prev := rune(0)
 	if start > 0 && start <= len(runes) {
@@ -519,6 +550,201 @@ func sqlParenSpaceBefore(prev string) bool {
 		return true
 	}
 	return false
+}
+
+// sqlStatementSpan is one top-level SQL statement in a multi-statement editor: its trimmed text and
+// rune start/end offsets (end exclusive).
+type sqlStatementSpan struct {
+	Text  string
+	Start int
+	End   int
+}
+
+// splitSQLStatements splits editor text into top-level statements at semicolons and at blank lines.
+// Semicolons and blank lines inside quotes, comments, or parentheses do not split. Empty and
+// comment-only segments are dropped.
+func splitSQLStatements(text string) []sqlStatementSpan {
+	runes := []rune(text)
+	var spans []sqlStatementSpan
+	segmentStart := 0
+	lineStart := 0
+	parenDepth := 0
+	inSingle, inDouble, inBacktick := false, false, false
+	inBlock, inLineComment := false, false
+
+	emit := func(end int) {
+		if end < segmentStart {
+			end = segmentStart
+		}
+		seg := runes[segmentStart:end]
+		startTrim, endTrim := sqlTrimSpaceSpan(seg)
+		if startTrim < endTrim {
+			stmt := string(seg[startTrim:endTrim])
+			if sqlStatementHasContent(stmt) {
+				spans = append(spans, sqlStatementSpan{
+					Text:  stmt,
+					Start: segmentStart + startTrim,
+					End:   segmentStart + endTrim,
+				})
+			}
+		}
+		segmentStart = end
+	}
+
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if inLineComment {
+			if r == '\n' {
+				inLineComment = false
+				lineStart = i + 1
+			}
+			continue
+		}
+		if inBlock {
+			if r == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+				inBlock = false
+				i++
+				continue
+			}
+			if r == '\n' {
+				lineStart = i + 1
+			}
+			continue
+		}
+		if inSingle || inDouble || inBacktick {
+			quote := rune(0)
+			switch {
+			case inSingle:
+				quote = '\''
+			case inDouble:
+				quote = '"'
+			default:
+				quote = '`'
+			}
+			if r == quote {
+				if i+1 < len(runes) && runes[i+1] == quote {
+					i++ // doubled quote is an escape
+					continue
+				}
+				inSingle, inDouble, inBacktick = false, false, false
+				continue
+			}
+			if r == '\n' {
+				lineStart = i + 1
+			}
+			continue
+		}
+
+		switch {
+		case r == '\'':
+			inSingle = true
+		case r == '"':
+			inDouble = true
+		case r == '`':
+			inBacktick = true
+		case r == '-' && i+1 < len(runes) && runes[i+1] == '-':
+			inLineComment = true
+			i++
+		case r == '/' && i+1 < len(runes) && runes[i+1] == '*':
+			inBlock = true
+			i++
+		case r == '(':
+			parenDepth++
+		case r == ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case r == ';' && parenDepth == 0:
+			emit(i)
+			if segmentStart <= i {
+				segmentStart = i + 1
+			}
+		case r == '\n':
+			blank := true
+			for j := lineStart; j < i; j++ {
+				if !unicode.IsSpace(runes[j]) {
+					blank = false
+					break
+				}
+			}
+			if parenDepth == 0 && blank {
+				emit(lineStart)
+				segmentStart = i + 1
+			}
+			lineStart = i + 1
+		}
+	}
+	emit(len(runes))
+	return spans
+}
+
+// sqlTrimSpaceSpan returns the trimmed bounds of a rune slice.
+func sqlTrimSpaceSpan(runes []rune) (int, int) {
+	start, end := 0, len(runes)
+	for start < end && unicode.IsSpace(runes[start]) {
+		start++
+	}
+	for end > start && unicode.IsSpace(runes[end-1]) {
+		end--
+	}
+	return start, end
+}
+
+// sqlStatementHasContent reports whether a statement contains anything besides whitespace and comments.
+func sqlStatementHasContent(stmt string) bool {
+	return len(sqlScanTokens(stmt)) > 0
+}
+
+// sqlStatementAtCaret returns the statement containing the caret (rune offset). When the caret sits
+// in the whitespace between statements, the previous statement wins; before the first statement the
+// first one is used.
+func sqlStatementAtCaret(text string, caret int) (sqlStatementSpan, bool) {
+	spans := splitSQLStatements(text)
+	if len(spans) == 0 {
+		return sqlStatementSpan{}, false
+	}
+	n := len([]rune(text))
+	if caret < 0 {
+		caret = 0
+	}
+	if caret > n {
+		caret = n
+	}
+	var prev *sqlStatementSpan
+	var next *sqlStatementSpan
+	for i := range spans {
+		sp := &spans[i]
+		if caret >= sp.Start && caret <= sp.End {
+			return *sp, true
+		}
+		if sp.End < caret {
+			prev = sp
+		}
+		if sp.Start > caret && next == nil {
+			next = sp
+		}
+	}
+	if prev != nil {
+		return *prev, true
+	}
+	if next != nil {
+		return *next, true
+	}
+	return spans[0], true
+}
+
+// sqlStatementTable returns the first table name referenced by the statement's top-level FROM clause.
+func sqlStatementTable(stmt string) string {
+	for _, span := range sqlScanClauses(stmt) {
+		if span.Keyword != "FROM" {
+			continue
+		}
+		body := strings.TrimSpace(stmt[span.BodyStart:span.End])
+		body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
+		name, _ := sqlClauseTable(body)
+		return name
+	}
+	return ""
 }
 
 // isSQLIdent reports whether the token is an unquoted identifier (letters, digits, underscores, dots).

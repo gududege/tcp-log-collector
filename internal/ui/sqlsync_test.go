@@ -194,10 +194,84 @@ func TestSQLInsertAtCursor(t *testing.T) {
 	}
 }
 
+func TestSQLStatementOperatorsAndCaret(t *testing.T) {
+	cols := []TableColumn{
+		{Name: "event_level", Type: "TEXT"},
+		{Name: "id", Type: "INTEGER"},
+	}
+
+	// An operator run is its own token, so typing `>` completes only the operator.
+	stmt := "SELECT * FROM logs WHERE id >"
+	got := sqlStatementSuggestion(stmt, len([]rune(stmt)), cols)
+	if got.Partial != ">" || got.Replace != len([]rune(stmt))-1 {
+		t.Fatalf("operator suggestion = partial %q replace %d, want %q at %d",
+			got.Partial, got.Replace, ">", len([]rune(stmt))-1)
+	}
+	for _, want := range []string{">", ">="} {
+		if !containsString(got.Cands, want) {
+			t.Errorf("operator candidates for %q are missing %q: %v", got.Partial, want, got.Cands)
+		}
+	}
+
+	// With no unfinished token, all three categories stay available.
+	stmt = "SELECT * FROM logs WHERE "
+	got = sqlStatementSuggestion(stmt, len([]rune(stmt)), cols)
+	for _, want := range []string{"event_level", "SELECT", "=", ">=", "<>"} {
+		if !containsString(got.Cands, want) {
+			t.Errorf("statement candidates are missing %q: %v", want, got.Cands)
+		}
+	}
+
+	// Completion in the middle of a statement replaces only the word before the caret and preserves the suffix.
+	stmt = "SELECT * FROM logs WHERE ev ORDER BY id DESC"
+	caret := len([]rune("SELECT * FROM logs WHERE ev"))
+	got = sqlStatementSuggestion(stmt, caret, cols)
+	if got.Partial != "ev" || got.Replace != len([]rune("SELECT * FROM logs WHERE ")) {
+		t.Fatalf("mid-statement suggestion = partial %q replace %d", got.Partial, got.Replace)
+	}
+	if !containsString(got.Cands, "event_level") {
+		t.Errorf("mid-statement candidates are missing event_level: %v", got.Cands)
+	}
+	newText, pos := sqlInsertAtCursor(stmt, got.Replace, caret, "event_level")
+	if want := "SELECT * FROM logs WHERE event_level ORDER BY id DESC"; newText != want {
+		t.Errorf("mid-statement insertion = %q, want %q", newText, want)
+	}
+	if want := len([]rune("SELECT * FROM logs WHERE event_level")); pos != want {
+		t.Errorf("caret after mid-statement insertion = %d, want %d", pos, want)
+	}
+
+	// With the caret inside a word, completion replaces the whole word instead of duplicating its suffix.
+	stmt = "SELECT event_level FROM logs"
+	caret = len([]rune("SELECT ev"))
+	got = sqlStatementSuggestion(stmt, caret, cols)
+	if got.Partial != "ev" || got.Replace != len([]rune("SELECT ")) || got.ReplaceEnd != len([]rune("SELECT event_level")) {
+		t.Fatalf("mid-word suggestion = partial %q replace %d..%d", got.Partial, got.Replace, got.ReplaceEnd)
+	}
+	newText, pos = sqlInsertAtCursor(stmt, got.Replace, got.ReplaceEnd, "event_level")
+	if newText != stmt {
+		t.Errorf("mid-word insertion = %q, want unchanged %q", newText, stmt)
+	}
+	if want := len([]rune("SELECT event_level")); pos != want {
+		t.Errorf("caret after mid-word insertion = %d, want %d", pos, want)
+	}
+
+	// Next to punctuation, completion adds no extra spaces on either side.
+	stmt = "SELECT count(ev) FROM logs"
+	caret = len([]rune("SELECT count(ev"))
+	got = sqlStatementSuggestion(stmt, caret, cols)
+	newText, pos = sqlInsertAtCursor(stmt, got.Replace, caret, "event_level")
+	if want := "SELECT count(event_level) FROM logs"; newText != want {
+		t.Errorf("punctuation-adjacent insertion = %q, want %q", newText, want)
+	}
+	if want := len([]rune("SELECT count(event_level")); pos != want {
+		t.Errorf("caret after punctuation-adjacent insertion = %d, want %d", pos, want)
+	}
+}
+
 func TestSQLPagingKeepsCustomBody(t *testing.T) {
 	app := &App{}
 	app.sql.limitApplied = 100
-	app.sql.page = 3
+	app.activeSQLTab().page = 3
 	app.sql.stmt = "SELECT * FROM logs_a WHERE id IN (SELECT id FROM logs_a LIMIT 5) ORDER BY id DESC"
 
 	app.rewritePagedTail()
@@ -235,8 +309,8 @@ func TestSQLEditorSyncToConditionBar(t *testing.T) {
 	if app.sql.orderBy != "event_time DESC" {
 		t.Errorf("ORDER BY = %q", app.sql.orderBy)
 	}
-	if app.sql.limit != "50" || app.sql.page != 3 {
-		t.Errorf("LIMIT = %q page = %d, want 50 / 3", app.sql.limit, app.sql.page)
+	if app.sql.limit != "50" || app.activeSQLTab().page != 3 {
+		t.Errorf("LIMIT = %q page = %d, want 50 / 3", app.sql.limit, app.activeSQLTab().page)
 	}
 	if strings.Contains(app.sql.baseStmt, "LIMIT") {
 		t.Errorf("executed statement should not include the paging tail: %q", app.sql.baseStmt)
@@ -287,13 +361,16 @@ func TestSQLEditorCompletionPopup(t *testing.T) {
 	}
 	pump(t, tt, sched, "load log table columns", func() bool { return len(app.sql.columns) > 0 })
 
-	app.sql.stmt = ""
-	tt.Frame()
-	r, ok := tt.Find("SQL 语句")
-	if !ok {
-		t.Fatalf("SQL editor not found: %v", tt.Texts())
+	// The Basic statement lives in the table status bar; clicking it opens the modal editor.
+	if err := tt.Click("SQL 语句"); err != nil {
+		t.Fatalf("Click status SQL: %v", err)
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	e := &app.sql.stmtEditor
+	if !e.open {
+		t.Fatalf("SQL editor dialog did not open")
+	}
+	e.draft = ""
 	tt.Frame()
 	tt.Type("SEL")
 	pump(t, tt, sched, "editor keyword completion", func() bool { return tt.HasText("关键字") })
@@ -301,11 +378,12 @@ func TestSQLEditorCompletionPopup(t *testing.T) {
 		t.Errorf("keyword candidates are missing: %v", tt.Texts())
 	}
 
-	// Accepting with Tab writes to the editor and places the caret after the completed word.
+	// Accepting with Tab writes to the draft and places the caret after the completed word.
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if !strings.HasPrefix(app.sql.stmt, "SELECT ") {
-		t.Errorf("editor after accepting the keyword = %q", app.sql.stmt)
+	tt.Frame()
+	if !strings.HasPrefix(e.draft, "SELECT ") {
+		t.Errorf("draft after accepting the keyword = %q", e.draft)
 	}
 }
 

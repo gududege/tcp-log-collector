@@ -3,6 +3,8 @@ package ui
 import (
 	"testing"
 	"time"
+
+	myui "github.com/egoist/mygo/ui"
 )
 
 // TestSQLQueryGridLayout verifies the query bar grid: the first row holds the
@@ -26,37 +28,56 @@ func TestSQLQueryGridLayout(t *testing.T) {
 	}
 	pump(t, tt, sched, "SQL result display", func() bool { return tt.HasText("alpha") })
 
-	file, ok := tt.Find("数据库文件")
+	file, ok := tt.Find("DATABASE")
 	if !ok {
 		t.Fatalf("database file label not found: %v", tt.Texts())
 	}
-	fields, ok := tt.Find("字段")
+	folder, ok := tt.Find("FIELDS")
 	if !ok {
 		t.Fatalf("fields label not found: %v", tt.Texts())
 	}
-	where, ok := tt.Find("WHERE")
+	fieldBox, ok := tt.Access("字段")
+	if !ok {
+		t.Fatalf("fields box not found: %v", tt.Texts())
+	}
+	where, ok := tt.AccessByRole(myui.RoleTextField, "WHERE")
+	if !ok {
+		t.Fatalf("WHERE input not found: %v", tt.Texts())
+	}
+	order, ok := tt.AccessByRole(myui.RoleTextField, "ORDER BY")
+	if !ok {
+		t.Fatalf("ORDER BY input not found: %v", tt.Texts())
+	}
+	whereLabel, ok := tt.Find("WHERE")
 	if !ok {
 		t.Fatalf("WHERE label not found: %v", tt.Texts())
 	}
-	order, ok := tt.Find("ORDER BY")
+	orderLabel, ok := tt.Find("ORDER BY")
 	if !ok {
 		t.Fatalf("ORDER BY label not found: %v", tt.Texts())
 	}
 
-	// The three labels in the second row should share a line (same Y) and go left to right: fields, WHERE, ORDER BY.
-	if d := where.Y - fields.Y; d > 1 || d < -1 {
-		t.Errorf("fields and WHERE should be on the same row: fields.Y=%.1f where.Y=%.1f", fields.Y, where.Y)
+	// The three condition fields share one row and go left to right: fields, WHERE, ORDER BY.
+	centerY := func(b myui.Rect) float32 { return b.Y + b.H/2 }
+	for name, b := range map[string]myui.Rect{"WHERE": where.Bounds, "ORDER BY": order.Bounds} {
+		if d := centerY(b) - centerY(fieldBox.Bounds); d > 2 || d < -2 {
+			t.Errorf("fields and %s should be on the same row: offset %.1f", name, d)
+		}
 	}
-	if d := order.Y - fields.Y; d > 1 || d < -1 {
-		t.Errorf("fields and ORDER BY should be on the same row: fields.Y=%.1f order.Y=%.1f", fields.Y, order.Y)
+	if !(fieldBox.Bounds.X < whereLabel.X && whereLabel.X < orderLabel.X) {
+		t.Errorf("condition row order should be fields/WHERE/ORDER BY: %.1f %.1f %.1f",
+			fieldBox.Bounds.X, whereLabel.X, orderLabel.X)
 	}
-	if !(fields.X < where.X && where.X < order.X) {
-		t.Errorf("second row order should be fields/WHERE/ORDER BY: %.1f %.1f %.1f",
-			fields.X, where.X, order.X)
+	if !(fieldBox.Bounds.X < where.Bounds.X && where.Bounds.X < order.Bounds.X) {
+		t.Errorf("condition inputs should go left to right: %.1f %.1f %.1f",
+			fieldBox.Bounds.X, where.Bounds.X, order.Bounds.X)
 	}
-	// The file/data-table labels in the first row should be above the second row.
-	if fields.Y <= file.Y {
-		t.Errorf("fields should be below the first row: file.Y=%.1f fields.Y=%.1f", file.Y, fields.Y)
+	// The file/data-table labels in the header should be above the condition row.
+	if fieldBox.Bounds.Y <= file.Y {
+		t.Errorf("fields should be below the header row: file.Y=%.1f fields.Y=%.1f", file.Y, fieldBox.Bounds.Y)
+	}
+	if folder.Y <= file.Y {
+		t.Errorf("the Fields caption should be below the header row: file.Y=%.1f fields.Y=%.1f", file.Y, folder.Y)
 	}
 	// COUNT was removed.
 	if _, ok := tt.Find("COUNT"); ok {
@@ -67,17 +88,17 @@ func TestSQLQueryGridLayout(t *testing.T) {
 	if !ok {
 		t.Fatalf("paging bar does not show the LIMIT label: %v", tt.Texts())
 	}
-	if limit.Y <= fields.Y {
-		t.Errorf("LIMIT should be in the paging bar below the query bar: fields.Y=%.1f limit.Y=%.1f",
-			fields.Y, limit.Y)
+	if limit.Y <= fieldBox.Bounds.Y+fieldBox.Bounds.H {
+		t.Errorf("LIMIT should be in the paging bar below the query bar: fields bottom=%.1f limit.Y=%.1f",
+			fieldBox.Bounds.Y+fieldBox.Bounds.H, limit.Y)
 	}
 	if app.sql.limit != "100" {
 		t.Errorf("LIMIT input value = %q, want 100", app.sql.limit)
 	}
-	if app.sql.total != 42 || len(app.sql.result.Rows) != 1 {
-		t.Errorf("unexpected result state: total=%d rows=%d", app.sql.total, len(app.sql.result.Rows))
+	if app.activeSQLTab().total != 42 || len(app.activeSQLTab().result.Rows) != 1 {
+		t.Errorf("unexpected result state: total=%d rows=%d", app.activeSQLTab().total, len(app.activeSQLTab().result.Rows))
 	}
-	if !app.sql.rows.VirtualColumns {
+	if !app.activeSQLTab().rows.VirtualColumns {
 		t.Errorf("the SQL result table should build only the columns in view")
 	}
 }

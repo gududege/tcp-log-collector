@@ -185,7 +185,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		ReconnectInitialMS: DefaultReconnectInitialMS,
 		ReconnectMaxMS:     DefaultReconnectMaxMS,
 	}}
-	cfg.SavedQueries = []SavedQuery{{Name: "recent errors", SQL: "SELECT * FROM logs_a"}}
+	cfg.SavedQueries = []SavedQuery{{Name: "recent errors", SQL: "SELECT * FROM logs_a", Kind: SavedQueryKindBasic}}
 
 	if err := Save(path, cfg); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -204,7 +204,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if len(got.Connections.Items) != 1 || got.Connections.Items[0].Name != "PLC A" {
 		t.Errorf("connections did not survive the round trip: %+v", got.Connections)
 	}
-	if len(got.SavedQueries) != 1 || got.SavedQueries[0].Name != "recent errors" {
+	if len(got.SavedQueries) != 1 || got.SavedQueries[0].Name != "recent errors" || got.SavedQueries[0].Kind != SavedQueryKindBasic {
 		t.Errorf("saved queries did not survive the round trip: %+v", got.SavedQueries)
 	}
 }
@@ -236,7 +236,7 @@ func TestNormalizeAllMigratesVersionAndConnections(t *testing.T) {
 	if cfg.Connections.Items[1].Name != "dup (2)" {
 		t.Errorf("duplicate connection was not renamed: %+v", cfg.Connections.Items)
 	}
-	if len(cfg.SavedQueries) != 1 || cfg.SavedQueries[0].Name != "q" || cfg.SavedQueries[0].SQL != "SELECT 1" {
+	if len(cfg.SavedQueries) != 1 || cfg.SavedQueries[0].Name != "q" || cfg.SavedQueries[0].SQL != "SELECT 1" || cfg.SavedQueries[0].Kind != SavedQueryKindBasic {
 		t.Errorf("saved queries were not normalized: %+v", cfg.SavedQueries)
 	}
 }

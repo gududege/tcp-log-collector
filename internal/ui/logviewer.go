@@ -144,24 +144,29 @@ func (a *App) logViewerView(c *myui.Context) {
 	}
 
 	t := c.Theme()
-	myui.Column(c).Fill().Grow(1).Gap(t.Space(2)).Children(func() {
-		// The top toolbar has three sections: on the left "source filter + pause live refresh",
-		// a blank spacer in the middle, and on the right "save log + clear + statistics".
-		// Controls do not wrap: when the window narrows, the statistics text is truncated
-		// first, then the source input shrinks, and the buttons always stay visible.
-		myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+	myui.Column(c).Fill().Grow(1).Gap(t.Space(1.5)).Children(func() {
+		// The top toolbar card has three sections: on the left "source filter + pause live
+		// refresh", a blank spacer in the middle, and on the right "write to log + clear +
+		// statistics". Controls do not wrap: when the window narrows, the statistics pill is
+		// truncated first, then the source input shrinks, and the buttons stay visible.
+		myui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(myui.Center).
+			Padding(t.Space(1.5), t.Space(2.5)).
+			Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Children(func() {
 			if myui.SearchField(c, &s.source).
 				Placeholder(a.t(Label_Field_SourceFuzzy)).
 				Label(a.t(Label_Column_Source)).
-				Width(t.Rem(24)).Shrink(0).Changed() {
+				Height(workspaceControlHeight).
+				Width(t.Rem(22)).Shrink(0).Changed() {
 				a.refreshRawVisible()
 			}
 
 			pauseLabel := a.t(Label_Button_PauseRefresh)
+			pauseIcon := lucide.Pause()
 			if s.paused {
 				pauseLabel = a.t(Label_Button_ResumeRefresh)
+				pauseIcon = lucide.Play()
 			}
-			if actionButton(c, pauseLabel).Shrink(0).Clicked() {
+			if secondaryButton(c, pauseLabel, pauseIcon).Shrink(0).Clicked() {
 				s.paused = !s.paused
 				if !s.paused {
 					s.list.ScrollToEnd()
@@ -179,7 +184,7 @@ func (a *App) logViewerView(c *myui.Context) {
 				}
 			}
 
-			if actionButton(c, a.t(Label_Button_Clear)).Shrink(0).Clicked() {
+			if secondaryButton(c, a.t(Label_Button_Clear), lucide.Trash()).Shrink(0).Clicked() {
 				a.clearRawLog()
 			}
 
@@ -190,9 +195,14 @@ func (a *App) logViewerView(c *myui.Context) {
 			if s.paused {
 				status += a.t(Suffix_Paused)
 			}
-			a.dataText(myui.Text(c, status).FontSize(t.FontSize - 1).
-				TextColor(t.TextMuted).SingleLine().TruncateMiddle().
-				Tooltip(status)).Shrink(1).MinWidth(0)
+			pill := myui.Row(c).AlignItems(myui.Center).Shrink(1).MinWidth(0).
+				Padding(t.Space(0.5), t.Space(1.25)).Radius(t.Radius).
+				Background(t.Background).Border(1, t.Border)
+			pill.Children(func() {
+				a.dataText(myui.Text(c, status).FontSize(t.FontSize - 2).
+					TextColor(t.TextMuted).SingleLine().TruncateMiddle().
+					Tooltip(status)).Shrink(1).MinWidth(0)
+			})
 		})
 
 		// List and detail use a draggable split; the ratio is kept only in session state.
@@ -263,11 +273,12 @@ func (a *App) bindRawListState(state *myui.ListState, table bool) {
 	}
 }
 
-// rawLogDetail renders the detail area below: header + [HEX] for DAT, vertically scrollable with manual selection.
+// rawLogDetail renders the detail area below: a small header with the row's
+// time/source/kind, then the selectable header line and [HEX] for DAT.
 func (a *App) rawLogDetail(c *myui.Context) {
 	s := &a.logs
 	t := c.Theme()
-	myui.Column(c).Fill().Padding(t.Space(2), t.Space(2.5)).Gap(t.Space(1)).
+	myui.Column(c).Fill().Padding(t.Space(1.5), t.Space(2.25)).Gap(t.Space(1)).
 		Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Children(func() {
 		idx := s.selected
 		if idx < 0 || idx >= len(s.visible) {
@@ -278,10 +289,23 @@ func (a *App) rawLogDetail(c *myui.Context) {
 			return
 		}
 		r := &s.rows[s.visible[idx]]
+		kind := "DAT"
+		if r.kind == rawlog.KindMessage {
+			kind = "MSG"
+		}
+		myui.Row(c).FillWidth().AlignItems(myui.Center).Gap(t.Space(1.25)).Shrink(0).Children(func() {
+			iconTile(c, lucide.Terminal(), 24, 13)
+			captionText(c, a.t(Label_Caption_LogHeader))
+			myui.Spacer(c)
+			mutedText(c, r.source).FontSize(t.FontSize - 2).Shrink(1).MinWidth(0).
+				SingleLine().TruncateMiddle().Tooltip(r.source)
+			a.dataText(mutedText(c, rawlog.FormatTime(r.receivedAt)).FontSize(t.FontSize - 2).SingleLine())
+			tagChip(c, kind)
+		})
 		myui.Scroll(c).FillWidth().Grow(1).Scrollbars(true).Children(func() {
 			// Selectable is placed on the shared container so ASCII and [HEX] can be selected continuously across lines.
 			headerSize, hexSize := rawTextSizes(c)
-			myui.Column(c).FillWidth().Selectable().Children(func() {
+			myui.Column(c).FillWidth().Key(r.seq).Selectable().Transition(motionSwap).Children(func() {
 				a.dataText(myui.Text(c, r.header).FontSize(headerSize).FillWidth())
 				if r.kind == rawlog.KindData && r.hex != "" {
 					a.dataText(myui.Text(c, r.hex).FontSize(hexSize).

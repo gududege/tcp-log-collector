@@ -93,6 +93,9 @@ type App struct {
 	stopOnce sync.Once
 	stopped  atomic.Bool
 
+	// sqlSessionSave serializes SQL workspace writes through one FIFO worker.
+	sqlSessionSave sqlSessionSaveQueue
+
 	// pendingToasts buffers notifications for completed background operations
 	// (save query/export/connection actions) and converts them one by one into
 	// Toasts on the next view build, so they no longer overwrite each other.
@@ -249,6 +252,7 @@ func (a *App) Stop() {
 		// Flush pending Variables edits before shutdown: the debounced save
 		// will never run again. Runs first, while the backend is still alive.
 		a.flushVarsSave()
+		a.flushSQLSessionSave()
 		a.stopped.Store(true)
 		a.ctrl.Stop()
 	})
@@ -284,7 +288,7 @@ func (a *App) View(c *myui.Context) {
 			a.sidebarBody(c)
 			a.SidebarFooter(c)
 		})
-		myui.Column(c).Fill().Grow(1).Children(func() {
+		myui.Column(c).Fill().Grow(1).MinWidth(0).Children(func() {
 			a.HeaderRegion(c)
 			a.contentBody(c)
 			a.StatusBar(c)
@@ -374,6 +378,9 @@ func (a *App) sidebarBody(c *myui.Context) {
 		if a.page == PageVariables {
 			a.flushVarsSave()
 		}
+		if a.page == PageSQLExplorer {
+			a.flushSQLSessionSave()
+		}
 		a.page = pageFromID(a.pageSel)
 	}
 }
@@ -402,9 +409,12 @@ func (a *App) SidebarFooter(c *myui.Context) {
 			item.Background(t.SurfaceHover)
 		}
 		if item.Clicked() {
-			// See sidebarBody: flush pending Variables edits before leaving.
+			// See sidebarBody: flush pending Variables/SQL edits before leaving.
 			if a.page == PageVariables {
 				a.flushVarsSave()
+			}
+			if a.page == PageSQLExplorer {
+				a.flushSQLSessionSave()
 			}
 			a.pageSel = pageIDs[PageSettings]
 			a.page = PageSettings
@@ -434,9 +444,9 @@ func (a *App) HeaderRegion(c *myui.Context) {
 // The Shell's Content is a full-height region behind the floating title bar; its top must
 // reserve HeaderHeight plus spacing, otherwise the first row is hidden by the title bar; the bottom is the global status bar.
 func (a *App) ContentRegion(c *myui.Context) {
-	a.applyTextMetrics(myui.Column(c).Fill().Grow(1).Padding(sidebar.HeaderHeight(c), 0, 0, 0).
+	a.applyTextMetrics(myui.Column(c).Fill().Grow(1).MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, 0, 0).
 		Children(func() {
-			myui.Column(c).Fill().Grow(1).Padding(16, 16, 8, 16).
+			myui.Column(c).Fill().Grow(1).MinWidth(0).Padding(16, 16, 8, 16).
 				Children(func() { a.contentBody(c) })
 			a.StatusBar(c)
 		}))
@@ -532,7 +542,7 @@ func (a *App) contentBody(c *myui.Context) {
 	t := c.Theme()
 	// Clip so a leaving page's copy of a wider page cannot paint beside a page
 	// that is narrower (the capped form pages on a wide window).
-	body := myui.Column(c).Fill().Grow(1).Padding(0).Clip()
+	body := myui.Column(c).Fill().Grow(1).MinWidth(0).Padding(0).Clip()
 	// Data pages (tables, lists) fill the window; forms and prose stop at contentMaxWidth.
 	// The cap keeps the body left-aligned with the page title rather than centering it.
 	if cap := contentCap(a.page); cap > 0 {
@@ -547,7 +557,7 @@ func (a *App) contentBody(c *myui.Context) {
 		// Keyed by page: a switch fades the new page in over the old one, which
 		// fades out underneath it. The page's state is already the new page's, so
 		// layout, clicks and the tests see the final frame at once.
-		page := myui.Column(c).Key(a.page).Fill().Grow(1).Transition(motionPage)
+		page := myui.Column(c).Key(a.page).Fill().Grow(1).MinWidth(0).Transition(motionPage)
 		page.Children(func() {
 			switch a.page {
 			case PageDashboard:
@@ -618,6 +628,15 @@ func (a *App) refreshStatus(c *myui.Context) {
 	a.dash.lastRefresh = now
 	a.dash.status = a.ctrl.Status()
 	a.dash.files = a.ctrl.Files()
+	// Keep the receive-rate history for the dashboard sparkline. The slice is
+	// fixed-size once full, so a long-running window does not grow it.
+	rate := a.dash.status.ReceivedRate
+	if len(a.dash.rates) < dashRateSamples {
+		a.dash.rates = append(a.dash.rates, rate)
+	} else {
+		copy(a.dash.rates, a.dash.rates[1:])
+		a.dash.rates[len(a.dash.rates)-1] = rate
+	}
 	// Keep the page ticking so real-time rates and the rotation countdown stay updated.
 	c.After(statusRefreshInterval)
 }

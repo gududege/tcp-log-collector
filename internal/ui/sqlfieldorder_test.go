@@ -132,10 +132,10 @@ func TestSQLFieldReorderSurvivesRefresh(t *testing.T) {
 	f.mu.Lock()
 	before := f.lastSQLStmt
 	f.mu.Unlock()
-	if err := tt.Click("刷新"); err != nil {
-		t.Fatalf("Click Refresh: %v", err)
+	if err := tt.Click("查询"); err != nil {
+		t.Fatalf("Click Query: %v", err)
 	}
-	pump(t, tt, sched, "refresh after reorder", func() bool {
+	pump(t, tt, sched, "query after reorder", func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.lastSQLStmt != before || strings.HasPrefix(f.lastSQLStmt, `SELECT "source", "id"`)

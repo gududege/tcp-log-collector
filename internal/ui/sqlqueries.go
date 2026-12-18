@@ -19,6 +19,7 @@ type sqlQueriesState struct {
 	saveName string
 	saveErr  string
 	saveSQL  string
+	saveKind string
 	saving   bool
 
 	loadOpen    bool
@@ -29,22 +30,61 @@ type sqlQueriesState struct {
 
 	deleteOpen bool
 	deleteName string
+	deleteKind string
 	deleting   bool
 
 	exportOpen bool
 }
 
+// sqlQueryKindForMode maps the UI query mode to its saved-query kind.
+func sqlQueryKindForMode(mode int) string {
+	if mode == sqlModeAdvanced {
+		return config.SavedQueryKindAdvanced
+	}
+	return config.SavedQueryKindBasic
+}
+
+// sqlNormalizeSavedQueryKind maps legacy/empty or invalid kinds to basic.
+func sqlNormalizeSavedQueryKind(kind string) string {
+	normalized, _ := config.NormalizeSavedQueryKind(kind)
+	return normalized
+}
+
+// sqlSavedQueriesForMode filters the cached saved queries to the active mode's kind.
+func sqlSavedQueriesForMode(items []SavedQuery, mode int) []SavedQuery {
+	kind := sqlQueryKindForMode(mode)
+	out := make([]SavedQuery, 0, len(items))
+	for _, item := range items {
+		if sqlNormalizeSavedQueryKind(item.Kind) == kind {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // sqlQueryTimeout bounds read/write time on the local query store, preventing indefinite waits on errors.
 const sqlQueryTimeout = 10 * time.Second
+
+// sqlSaveableSQL returns the SQL the Save query action snapshots: the Basic
+// statement in Basic mode, or the whole Advanced editor draft (all statements).
+func (a *App) sqlSaveableSQL() string {
+	s := &a.sql
+	if s.queryMode == sqlModeAdvanced {
+		return strings.TrimSpace(s.advanceDraft)
+	}
+	return strings.TrimSpace(s.stmt)
+}
 
 // openSaveQueryDialog opens the save query dialog and snapshots the SQL currently in the editor.
 func (a *App) openSaveQueryDialog() {
 	s := &a.sql
 	q := &s.queries
-	if strings.TrimSpace(s.stmt) == "" {
+	stmt := a.sqlSaveableSQL()
+	if stmt == "" {
 		return
 	}
-	q.saveSQL = s.stmt
+	q.saveSQL = stmt
+	q.saveKind = sqlQueryKindForMode(s.queryMode)
 	q.saveName = ""
 	q.saveErr = ""
 	q.saving = false
@@ -125,10 +165,11 @@ func (a *App) applySaveQuery() {
 	q.saving = true
 	q.saveErr = ""
 	sqlText := q.saveSQL
+	kind := sqlNormalizeSavedQueryKind(q.saveKind)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sqlQueryTimeout)
 		defer cancel()
-		err := a.ctrl.SaveQuery(ctx, name, sqlText)
+		err := a.ctrl.SaveQuery(ctx, kind, name, sqlText)
 		a.runUI(func() {
 			q.saving = false
 			if err != nil {
@@ -188,30 +229,28 @@ func (a *App) sqlLoadButton(c *myui.Context) {
 	}
 
 	t := c.Theme()
-	btn := myui.ButtonBase(c).Label(a.t(Label_Button_LoadQuery)).
-		Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)
-	styleActionButton(c, btn)
-	btn.Children(func() { myui.Text(c, a.t(Label_Button_LoadQuery)) })
+	btn := sqlTextButton(c, a.t(Label_Button_LoadQuery), lucide.FolderOpen(), false).Height(sqlControlHeight)
 	if btn.Clicked() {
 		q.loadOpen = !q.loadOpen
 	}
 
 	panel := myui.PopoverBase(c, btn, &q.loadOpen, func(panel myui.Element) {
-		panel.MinWidth(300).MaxWidth(420).Padding(10).
+		panel.MinWidth(320).MaxWidth(420).Padding(10).
 			Background(t.Surface).Border(1, t.Border).Radius(t.Radius+2).
 			Shadow(0, 8, 24, 0, myui.RGBA(0, 0, 0, 0.18))
+		visible := sqlSavedQueriesForMode(q.saved, a.sql.queryMode)
 		myui.Column(c).Gap(8).Children(func() {
 			switch {
-			case q.loadLoading && len(q.saved) == 0:
+			case q.loadLoading && len(visible) == 0:
 				mutedText(c, a.t(Hint_Loading)).FontSize(11)
 			case q.loadErr != "":
 				myui.Text(c, q.loadErr).FontSize(11).TextColor(t.Danger).Wrap()
-			case len(q.saved) == 0:
+			case len(visible) == 0:
 				mutedText(c, a.t(Hint_NoSavedQueries)).FontSize(11)
 			default:
 				myui.Scroll(c).FillWidth().MaxHeight(320).Children(func() {
 					myui.Column(c).Gap(t.Space(0.5)).Children(func() {
-						for _, item := range q.saved {
+						for _, item := range visible {
 							a.sqlLoadQueryRow(c, item)
 						}
 					})
@@ -252,6 +291,7 @@ func (a *App) sqlLoadQueryRow(c *myui.Context, item SavedQuery) {
 		}
 		if del.Clicked() {
 			q.deleteName = item.Name
+			q.deleteKind = sqlNormalizeSavedQueryKind(item.Kind)
 			q.deleteOpen = true
 			q.loadOpen = false
 		}
@@ -273,13 +313,14 @@ func (a *App) sqlDeleteQueryDialog(c *myui.Context) {
 		a.t(Label_Button_Cancel),
 		a.t(Label_Button_Delete),
 	) == 1 {
-		a.applyDeleteSavedQuery(q.deleteName)
+		a.applyDeleteSavedQuery(q.deleteKind, q.deleteName)
 	}
 }
 
-// applyDeleteSavedQuery deletes a saved query asynchronously and updates the cached list.
-func (a *App) applyDeleteSavedQuery(name string) {
+// applyDeleteSavedQuery deletes a saved query of the given kind asynchronously and updates the cached list.
+func (a *App) applyDeleteSavedQuery(kind, name string) {
 	q := &a.sql.queries
+	kind = sqlNormalizeSavedQueryKind(kind)
 	name = strings.TrimSpace(name)
 	if q.deleting || name == "" {
 		return
@@ -288,7 +329,7 @@ func (a *App) applyDeleteSavedQuery(name string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sqlQueryTimeout)
 		defer cancel()
-		err := a.ctrl.DeleteSavedQuery(ctx, name)
+		err := a.ctrl.DeleteSavedQuery(ctx, kind, name)
 		a.runUI(func() {
 			q.deleting = false
 			if err != nil {
@@ -297,9 +338,10 @@ func (a *App) applyDeleteSavedQuery(name string) {
 			}
 			kept := make([]SavedQuery, 0, len(q.saved))
 			for _, item := range q.saved {
-				if !strings.EqualFold(item.Name, name) {
-					kept = append(kept, item)
+				if sqlNormalizeSavedQueryKind(item.Kind) == kind && strings.EqualFold(item.Name, name) {
+					continue
 				}
+				kept = append(kept, item)
 			}
 			q.saved = kept
 			a.setToast(fmt.Sprintf(a.t(Msg_QueryDeleted), name))
@@ -307,15 +349,39 @@ func (a *App) applyDeleteSavedQuery(name string) {
 	}()
 }
 
-// loadSavedQuery puts the saved SQL into the editor and syncs the query bar and results (auto-executes).
+// loadSavedQuery puts the saved SQL into its kind's workspace:
+// Basic queries sync the query bar and run the Basic query; Advanced queries
+// replace the editor draft and wait for an explicit query action.
+// The list is filtered by the current mode, but the kind stored on the query decides the dispatch.
 func (a *App) loadSavedQuery(item SavedQuery) {
 	s := &a.sql
+	s.queries.loadOpen = false
+	if strings.TrimSpace(item.SQL) == "" {
+		return
+	}
+	if sqlNormalizeSavedQueryKind(item.Kind) == config.SavedQueryKindAdvanced {
+		if s.queryMode != sqlModeAdvanced {
+			s.queryMode = sqlModeAdvanced
+			a.applySQLMode(sqlModeAdvanced)
+		}
+		s.advanceDraft = item.SQL
+		s.advanceInitialized = true
+		s.advanceCaret = len([]rune(item.SQL))
+		s.advanceErr = ""
+		a.setToast(fmt.Sprintf(a.t(Msg_QueryLoaded), item.Name))
+		return
+	}
+	if s.queryMode != sqlModeBasic {
+		s.queryMode = sqlModeBasic
+		a.applySQLMode(sqlModeBasic)
+	}
 	s.stmt = item.SQL
 	s.baseStmt = item.SQL
-	s.page = 1
-	s.err = ""
+	if tab := a.activeSQLTab(); tab != nil {
+		tab.page = 1
+		tab.err = ""
+	}
 	s.limitErr = ""
-	s.queries.loadOpen = false
 	// The editor and query bar always stay in two-way sync: loaded statements are also parsed back into the condition boxes.
 	a.sqlEditorChanged()
 	a.runSQL(true)

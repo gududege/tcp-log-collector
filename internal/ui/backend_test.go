@@ -294,37 +294,47 @@ func TestBackendSavedQueries(t *testing.T) {
 	b, a, _ := newTestBackend(t)
 	ctx := context.Background()
 
-	if err := b.SaveQuery(ctx, "Recent", "SELECT 1"); err != nil {
+	if err := b.SaveQuery(ctx, config.SavedQueryKindBasic, "Recent", "SELECT 1"); err != nil {
 		t.Fatalf("SaveQuery: %v", err)
 	}
-	if err := b.SaveQuery(ctx, "All rows", "SELECT 2"); err != nil {
+	if err := b.SaveQuery(ctx, config.SavedQueryKindBasic, "All rows", "SELECT 2"); err != nil {
 		t.Fatalf("SaveQuery: %v", err)
+	}
+	// The same name is allowed in the other kind; kinds have independent name spaces.
+	if err := b.SaveQuery(ctx, config.SavedQueryKindAdvanced, "recent", "SELECT 3"); err != nil {
+		t.Fatalf("SaveQuery advanced same name: %v", err)
 	}
 	list, err := b.SavedQueries(ctx)
 	if err != nil {
 		t.Fatalf("SavedQueries: %v", err)
 	}
-	if len(list) != 2 || list[0].Name != "All rows" || list[1].SQL != "SELECT 1" {
+	if len(list) != 3 ||
+		list[0].Name != "All rows" || list[0].Kind != config.SavedQueryKindBasic ||
+		list[1].Name != "Recent" || list[1].Kind != config.SavedQueryKindBasic ||
+		list[2].Name != "recent" || list[2].Kind != config.SavedQueryKindAdvanced || list[2].SQL != "SELECT 3" {
 		t.Fatalf("unexpected saved queries: %+v", list)
 	}
 
-	// Names are unique (case-insensitive); saving a duplicate returns ErrQueryExists.
-	if err := b.SaveQuery(ctx, "recent", "SELECT 3"); !errors.Is(err, ErrQueryExists) {
-		t.Fatalf("duplicate name should return ErrQueryExists, got %v", err)
+	// Names are unique per kind (case-insensitive); saving a duplicate in the same kind returns ErrQueryExists.
+	if err := b.SaveQuery(ctx, config.SavedQueryKindBasic, "recent", "SELECT 4"); !errors.Is(err, ErrQueryExists) {
+		t.Fatalf("duplicate basic name should return ErrQueryExists, got %v", err)
+	}
+	if err := b.SaveQuery(ctx, config.SavedQueryKindAdvanced, "RECENT", "SELECT 4"); !errors.Is(err, ErrQueryExists) {
+		t.Fatalf("duplicate advanced name should return ErrQueryExists, got %v", err)
 	}
 
-	// Deleting is case-insensitive and removes the query from the list and config.json.
-	if err := b.DeleteSavedQuery(ctx, "recent"); err != nil {
+	// Deleting is case-insensitive and scoped to the kind.
+	if err := b.DeleteSavedQuery(ctx, config.SavedQueryKindBasic, "recent"); err != nil {
 		t.Fatalf("DeleteSavedQuery: %v", err)
 	}
 	list, err = b.SavedQueries(ctx)
 	if err != nil {
 		t.Fatalf("SavedQueries after delete: %v", err)
 	}
-	if len(list) != 1 || list[0].Name != "All rows" {
+	if len(list) != 2 || list[0].Name != "All rows" || list[1].Name != "recent" || list[1].Kind != config.SavedQueryKindAdvanced {
 		t.Errorf("unexpected saved queries after delete: %+v", list)
 	}
-	if err := b.DeleteSavedQuery(ctx, "missing"); err == nil {
+	if err := b.DeleteSavedQuery(ctx, config.SavedQueryKindBasic, "missing"); err == nil {
 		t.Errorf("deleting a missing query should return an error")
 	}
 
@@ -333,8 +343,10 @@ func TestBackendSavedQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	if len(cfg.SavedQueries) != 1 || cfg.SavedQueries[0].Name != "All rows" {
-		t.Errorf("saved query count in config.json = %d (%+v), want only All rows", len(cfg.SavedQueries), cfg.SavedQueries)
+	if len(cfg.SavedQueries) != 2 ||
+		cfg.SavedQueries[0].Name != "All rows" || cfg.SavedQueries[0].Kind != config.SavedQueryKindBasic ||
+		cfg.SavedQueries[1].Name != "recent" || cfg.SavedQueries[1].Kind != config.SavedQueryKindAdvanced {
+		t.Errorf("saved queries in config.json = %+v, want All rows (basic) and recent (advanced)", cfg.SavedQueries)
 	}
 	for _, p := range []string{
 		filepath.Join(a.RootDir(), "queries.db"),
@@ -429,5 +441,51 @@ func TestBackendQueryTimeout(t *testing.T) {
 	// Set the timeout to 1ns: the query should fail because the context expires.
 	if _, err := b.RunSQL(context.Background(), "", "SELECT * FROM protocol_csv_ascii", time.Nanosecond, 10); err == nil {
 		t.Logf("query still succeeded with a very short timeout (local SQLite may be faster than scheduling); not treated as a failure")
+	}
+}
+
+func TestBackendSQLSessionPersistsAndSurvivesSettingsSave(t *testing.T) {
+	b, a, root := newTestBackend(t)
+	session := config.SQLSession{
+		Mode: config.SQLSessionModeAdvanced,
+		Basic: config.SQLSessionBasic{
+			File:       "logs.db",
+			Table:      "protocol_csv_ascii",
+			SelectAll:  false,
+			Fields:     []string{"id"},
+			FieldOrder: []string{"id", "source"},
+			Where:      "id > 1",
+			OrderBy:    "id DESC",
+			Limit:      50,
+		},
+		Advance: config.SQLSessionAdvance{Draft: "SELECT id FROM t"},
+	}
+	if err := b.SaveSQLSession(session); err != nil {
+		t.Fatalf("SaveSQLSession: %v", err)
+	}
+	got := b.SQLSession()
+	if got.Mode != session.Mode || got.Basic.Where != "id > 1" || len(got.Basic.Fields) != 1 ||
+		got.Basic.Fields[0] != "id" || got.Advance.Draft != session.Advance.Draft {
+		t.Fatalf("SQLSession() = %+v, want %+v", got, session)
+	}
+
+	cfg, _, err := config.Load(filepath.Join(root, "config.json"))
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if cfg.SQLSession == nil || cfg.SQLSession.Mode != config.SQLSessionModeAdvanced ||
+		cfg.SQLSession.Basic.Limit != 50 || cfg.SQLSession.Advance.Draft != session.Advance.Draft {
+		t.Errorf("saved sql_session mismatch: %+v", cfg.SQLSession)
+	}
+
+	// Saving Settings replaces the SQLExplorer settings struct; it must not wipe sql_session.
+	if err := b.SaveSettings(b.Settings()); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	if got := b.SQLSession(); got.Mode != session.Mode || got.Basic.Table != session.Basic.Table {
+		t.Errorf("SaveSettings cleared sql_session: %+v", got)
+	}
+	if got := a.SQLSession(); got.Advance.Draft != session.Advance.Draft {
+		t.Errorf("app SQLSession changed after SaveSettings: %+v", got)
 	}
 }

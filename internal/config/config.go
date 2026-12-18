@@ -66,7 +66,7 @@ const (
 	ConfigFileName = "config.json"
 	// ConfigVersion is the structure version of the configuration document; bump
 	// it on structural changes and migrate in NormalizeAll.
-	ConfigVersion = 2
+	ConfigVersion = 4
 )
 
 // Valid values for UI density and status bar mode.
@@ -157,6 +157,9 @@ type App struct {
 	SavedQueries []SavedQuery `json:"saved_queries"`
 	// Variables is the Variables page config (PLC tabs / connections / variables).
 	Variables Variables `json:"variables"`
+	// SQLSession stores the SQL Explorer Basic/Advanced workspace between runs.
+	// It never contains query results or result tabs.
+	SQLSession *SQLSession `json:"sql_session,omitempty"`
 }
 
 // Default returns the default config.
@@ -216,6 +219,10 @@ func (a App) Clone() App {
 	c.Connections.Items = append([]Connection(nil), a.Connections.Items...)
 	c.SavedQueries = append([]SavedQuery(nil), a.SavedQueries...)
 	c.Variables = a.Variables.Clone()
+	if a.SQLSession != nil {
+		s := a.SQLSession.Clone()
+		c.SQLSession = &s
+	}
 	return c
 }
 
@@ -480,6 +487,9 @@ func (a *App) Normalize() []string {
 	} else {
 		warnings = append(warnings, fmt.Sprintf("ui_status_bar_mode=%q is invalid, fell back to %q", a.UIStatusBarMode, DefaultUIStatusBarMode))
 		a.UIStatusBarMode = m
+	}
+	if a.SQLSession != nil {
+		warnings = append(warnings, a.SQLSession.Normalize()...)
 	}
 	return warnings
 }

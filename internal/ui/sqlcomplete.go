@@ -7,9 +7,17 @@ import (
 	myui "github.com/egoist/mygo/ui"
 )
 
+// sqlCompletionInputSnapshot records one completion input's text and caret from the previous frame:
+// key callbacks use them to infer the caret position after a key press. Each input kind keeps its
+// own snapshot, so the modal draft and the Advanced editor never overwrite each other.
+type sqlCompletionInputSnapshot struct {
+	text  string
+	caret int
+}
+
 // sqlCompletionState is the session state of the completion overlay shared by the query bar inputs and the SQL editor.
 // WHERE / ORDER BY inputs complete by the "unfinished token at the end of the text"; the SQL editor
-// always suggests "fields + keywords" (it does not vary with the clause at the caret; see sqlstatement.go).
+// inputs (page single-line and modal draft) suggest "fields + keywords + operators" at the caret.
 type sqlCompletionState struct {
 	open  bool
 	index int
@@ -25,16 +33,17 @@ type sqlCompletionState struct {
 	orderEpoch int
 	// refocus records the input that needs to be refocused on the next frame ("where" / "order").
 	refocus string
-	// prevKind/prevText/prevCaret record that input's text and caret from the previous frame:
-	// key callbacks use them to infer the caret position after a key press.
-	prevKind  string
-	prevText  string
-	prevCaret int
+	// prev stores each input kind's text and caret from the previous frame.
+	prev map[string]sqlCompletionInputSnapshot
 	// pendingCaret/pendingCaretSet/pendingCaretKind temporarily store the editor's caret position
 	// and target input after completion, to be written on the next build frame.
 	pendingCaret     int
 	pendingCaretSet  bool
 	pendingCaretKind string
+	// skipOpenKind/skipOpenText suppress reopening the overlay on the Changed pass caused by our own
+	// completion replacement, while the text still equals what we inserted.
+	skipOpenKind string
+	skipOpenText string
 }
 
 // sqlSuggestion is the result of one completion: the syntax stage, the unfinished word to replace, and the candidates.
@@ -44,6 +53,15 @@ type sqlSuggestion struct {
 	Cands   []string
 	// Replace is the starting offset (runes) of the content before the caret to be replaced; used only by the SQL editor.
 	Replace int
+	// ReplaceEnd is the ending offset (runes) of the word to replace; statement editors extend it past
+	// the caret so accepting completion inside a word replaces the whole word. Zero when unused.
+	ReplaceEnd int
+}
+
+// sqlIsStatementKind reports whether a completion target is a full SQL statement editor: the page's
+// legacy single-line statement input ("stmt"), the modal draft editor ("draft"), or the Advanced multi-line editor ("advance").
+func sqlIsStatementKind(kind string) bool {
+	return kind == "stmt" || kind == "draft" || kind == "advance"
 }
 
 // sqlCompletionAccepted resets the overlay and rebuilds the input after accepting a candidate, so the caret lands at the end.
@@ -59,6 +77,25 @@ func (a *App) sqlCompletionAccepted(kind string) {
 		st.whereEpoch++
 	}
 	a.sqlFilterChanged()
+}
+
+// sqlCompletionDismiss closes the completion overlay and forgets pending caret/skip state, used when
+// the modal editor opens or closes so no stale popup state leaks to or from the page input.
+func (a *App) sqlCompletionDismiss() {
+	st := &a.sql.complete
+	st.open = false
+	st.index = 0
+	st.field = ""
+	st.shown = ""
+	st.nav = false
+	st.refocus = ""
+	st.pendingCaretSet = false
+	st.pendingCaretKind = ""
+	st.skipOpenKind = ""
+	st.skipOpenText = ""
+	delete(st.prev, "draft")
+	delete(st.prev, "stmt")
+	delete(st.prev, "advance")
 }
 
 // sqlCompletionStage is the syntax stage currently expected by the completion state machine.
@@ -312,10 +349,10 @@ func sqlExpressionSuggestion(kind, expr string, cols []TableColumn) sqlSuggestio
 	return sqlSuggestion{Stage: ctx.Stage, Partial: ctx.Partial, Cands: sqlFilterCandidates(options, ctx.Partial)}
 }
 
-// sqlSuggest returns the completion result for the completion target ("where" / "order" / "stmt").
+// sqlSuggest returns the completion result for the completion target ("where" / "order" / "stmt" / "draft").
 func (a *App) sqlSuggest(kind, text string, caret int) sqlSuggestion {
 	s := &a.sql
-	if kind == "stmt" {
+	if sqlIsStatementKind(kind) {
 		return sqlStatementSuggestion(text, caret, s.columns)
 	}
 	return sqlExpressionSuggestion(kind, text, s.columns)
@@ -332,7 +369,7 @@ func sqlFilterCandidatesN(options []string, partial string, limit int) []string 
 		limit = sqlMaxSuggestions
 	}
 	if partial == "" {
-		return limitStrings(options, limit)
+		return limitStrings(uniqueStrings(options), limit)
 	}
 	lower := strings.ToLower(partial)
 	var starts, contains []string
@@ -351,6 +388,20 @@ func sqlFilterCandidatesN(options []string, partial string, limit int) []string 
 		}
 	}
 	return limitStrings(append(starts, contains...), limit)
+}
+
+// uniqueStrings drops repeated entries while preserving their first position.
+func uniqueStrings(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	return out
 }
 
 // sqlInsertCompletion replaces the unfinished token at the end of the text with choice.
@@ -420,26 +471,43 @@ func sqlValueExamples(col TableColumn, op string) []string {
 }
 
 // sqlCompletionField shows the completion overlay below the input and takes over keyboard navigation.
-// caret is the caret offset (runes); WHERE / ORDER BY inputs pass -1 to complete at the end of the text.
-func (a *App) sqlCompletionField(c *myui.Context, kind string, field, input myui.Element, value *string, caret int) {
+// WHERE / ORDER BY complete at the end of the text; statement editors ("stmt" / "draft") complete
+// at the input's actual caret position.
+func (a *App) sqlCompletionField(c *myui.Context, kind string, field, input myui.Element, value *string) {
 	s := &a.sql
 	st := &s.complete
-	if caret < 0 {
-		caret = len([]rune(*value))
+	changed := input.Changed()
+	caret := len([]rune(*value))
+	if sqlIsStatementKind(kind) {
+		if _, end := input.TextSelection(); end >= 0 {
+			caret = end
+		}
 	}
-	if input.Changed() {
+	if caret < 0 {
+		caret = 0
+	}
+	if n := len([]rune(*value)); caret > n {
+		caret = n
+	}
+	if changed {
 		st.field = kind
 		st.index = 0
 		st.shown = ""
 		st.nav = false
-		st.open = len(a.sqlSuggest(kind, *value, caret).Cands) > 0
+		skip := st.skipOpenKind == kind && st.skipOpenText == *value
+		st.skipOpenKind, st.skipOpenText = "", ""
+		if skip {
+			st.open = false
+		} else {
+			st.open = len(a.sqlSuggest(kind, *value, caret).Cands) > 0
+		}
 		if kind == "stmt" {
 			a.sqlEditorChanged()
-		} else {
+		} else if !sqlIsStatementKind(kind) {
 			a.sqlFilterChanged()
 		}
 	}
-	input.OnTextKey(func(k myui.TextKey) bool { return a.sqlCompletionKey(kind, input, k) })
+	input.OnTextKey(func(k myui.TextKey) bool { return a.sqlCompletionKey(kind, k) })
 	// The input is rebuilt after accepting a completion because its key changed: the new editor's caret is at the end and needs refocusing.
 	if st.refocus == kind {
 		input.Focus()
@@ -451,11 +519,15 @@ func (a *App) sqlCompletionField(c *myui.Context, kind string, field, input myui
 		st.pendingCaretSet = false
 		input.Focus()
 		input.SetTextSelection(st.pendingCaret, st.pendingCaret)
+		caret = st.pendingCaret
 	}
 	if !input.Focused() && st.field == kind {
 		st.open = false
 	}
-	st.prevKind, st.prevText, st.prevCaret = kind, *value, caret
+	if st.prev == nil {
+		st.prev = make(map[string]sqlCompletionInputSnapshot)
+	}
+	st.prev[kind] = sqlCompletionInputSnapshot{text: *value, caret: caret}
 
 	if !st.open || st.field != kind || !input.Focused() {
 		return
@@ -527,21 +599,38 @@ func (a *App) sqlCompletionPick(kind string, input myui.Element, value *string, 
 	st := &a.sql.complete
 	st.field = kind
 	text := *value
-	if kind != "stmt" {
+	if !sqlIsStatementKind(kind) {
 		// WHERE / ORDER BY can only complete at the end of the text.
 		*value = sqlInsertCompletion(text, sugg.Partial, cand)
 		a.sqlCompletionAccepted(kind)
 		return
 	}
-	// The SQL editor replaces by caret position: ReplaceText records one undo step and places the caret after the insertion.
+	// The SQL editors replace by caret position: ReplaceText records one undo step and places the caret after the insertion.
 	start := sugg.Replace
-	input.ReplaceText(start, caret, sqlCompletionFragment([]rune(text), start, cand))
+	end := sugg.ReplaceEnd
+	if end < start {
+		end = start
+	}
+	if end < caret {
+		end = caret
+	}
+	if n := len([]rune(text)); end > n {
+		end = n
+	}
+	if start > end {
+		start = end
+	}
+	fragment := sqlCompletionFragment([]rune(text), start, end, cand)
+	input.ReplaceText(start, end, fragment)
 	st.open, st.shown, st.nav = false, "", false
-	a.sqlEditorChanged()
+	st.skipOpenKind, st.skipOpenText = kind, *value
+	if kind == "stmt" {
+		a.sqlEditorChanged()
+	}
 }
 
 // sqlCompletionKey handles completion shortcuts within the input.
-func (a *App) sqlCompletionKey(kind string, input myui.Element, k myui.TextKey) bool {
+func (a *App) sqlCompletionKey(kind string, k myui.TextKey) bool {
 	if k.Mods != 0 {
 		return false
 	}
@@ -587,7 +676,7 @@ func (a *App) sqlCompletionKey(kind string, input myui.Element, k myui.TextKey) 
 			return false
 		}
 		// Enter only accepts a candidate when the user has actively selected one with Up/Down, or when completing
-		// an unfinished token; otherwise Enter continues to execute the query.
+		// an unfinished token; otherwise Enter continues to execute the query (single-line) or break the line (dialog).
 		if k.Key == myui.KeyEnter && !st.nav && sugg.Partial == "" {
 			return false
 		}
@@ -596,31 +685,42 @@ func (a *App) sqlCompletionKey(kind string, input myui.Element, k myui.TextKey) 
 			idx = 0
 		}
 		cand := cands[idx]
-		if kind != "stmt" {
+		if !sqlIsStatementKind(kind) {
 			k.SetText(sqlInsertCompletion(text, sugg.Partial, cand))
 			a.sqlCompletionAccepted(kind)
 			return true
 		}
 		// Replaces the unfinished word before the caret in the editor. Elements cannot be dereferenced
 		// outside the build process, so the caret position is set on the next build frame (see sqlCompletionField).
-		newText, newCaret := sqlInsertAtCursor(text, sugg.Replace, caret, cand)
+		start, end := sugg.Replace, sugg.ReplaceEnd
+		if end < start {
+			end = start
+		}
+		if end < caret {
+			end = caret
+		}
+		newText, newCaret := sqlInsertAtCursor(text, start, end, cand)
 		k.SetText(newText)
 		st.pendingCaret, st.pendingCaretSet, st.pendingCaretKind = newCaret, true, kind
 		st.open, st.shown, st.nav = false, "", false
-		a.sqlEditorChanged()
+		st.skipOpenKind, st.skipOpenText = kind, newText
+		if kind == "stmt" {
+			a.sqlEditorChanged()
+		}
 		return true
 	}
 	return false
 }
 
-// sqlKeyCaret infers the caret position after a key press: based on the text and caret recorded in the previous frame,
+// sqlKeyCaret infers the caret position after a key press: based on the kind's text and caret recorded in the previous frame,
 // plus the length difference caused by this key press (valid for both insertion and deletion at the caret).
 func sqlKeyCaret(st *sqlCompletionState, kind, text string) int {
 	n := len([]rune(text))
-	if st.prevKind != kind {
+	prev, ok := st.prev[kind]
+	if !ok {
 		return n
 	}
-	caret := st.prevCaret + n - len([]rune(st.prevText))
+	caret := prev.caret + n - len([]rune(prev.text))
 	if caret < 0 {
 		caret = 0
 	}

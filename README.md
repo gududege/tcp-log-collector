@@ -18,9 +18,9 @@
 - **协议插件**：编译期注册、按连接选择；内置 `Protocol_CSV_ASCII`（长度前缀 + 逗号分隔，逐字节重同步，协议错误不关闭连接）；新增协议只需增加协议包与注册。
 - **可靠写入**：所有连接共用一个中央队列（默认 10000，满即阻塞形成背压）；唯一 Writer 按协议分组、每批 500 条或 500ms 提交；失败最多 3 次后整组丢弃并产生待确认告警。
 - **数据库轮转**：每个库文件是独立完整数据库；按 cron（默认每月 1 号 0:00）或主库 + WAL 大小轮转；启动自动打开最新文件并批量迁移历史库。
-- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；轻量原生动效（页面/标签交叉淡入、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接，并可检查、下载并安装带签名的更新。
+- **桌面 UI**：Dashboard、Connections、Log Viewer（原始 TCP 报文 + 连接事件）、SQL Explorer（dbx 风格只读查询）、Protocols、Variables、Settings；数据页（Dashboard/Log Viewer/SQL Explorer）内容随窗口铺满，表单与长文页保持 1280 DIP 内容上限；五个页面与 SQL Explorer 共用同一套扁平面卡/图标块/强调色胶囊与主按钮视觉语言；轻量原生动效（页面淡入、原位置面板切换淡入、标签与列表选中色过渡、SQL 弹层弹出、日志跟随滑行、Dashboard 计数滚动与速率迷你折线/队列占用条、Variables 值变化高亮）并遵循系统“减少动态效果”；UI 文案支持 English / 中文（默认 English；CLI、日志、错误消息与代码注释统一英文），主题色、明暗模式、字体/字号/字重/行高与密度均热切换；Settings 的 About 页显示版本与仓库链接，并可检查、下载并安装带签名的更新。
 - **PLC 变量调试**：Variables 页通过 S7（gos7）与 OPC UA（gopcua）连接 PLC，读/写内部变量——地址实时校验、按秒轮询或手动读写、写入回读；OPC UA 支持地址空间浏览与类型识别（UDT 展开选成员）。独立于采集链路：永不自动连接、不经队列、不写库。
-- **SQL 工作台**：字段多选与拖动排序（列顺序即 SELECT 顺序，与编辑器双向同步）、WHERE 高级条件、ORDER BY 排序面板、补全、分页、常用查询、CSV/XLSX/JSON/Markdown 导出、自动刷新；结果表是 Excel 风格：`#` 全局行号列（宽度随本页最大行号位数自动）、表头显示主键图标与列类型、点列头选中整列（Shift 连续扩选）、拖动列即重排 SELECT、可冻结前若干列；列宽按整条表头（图标+列名+类型+菜单按钮）测量，默认宽度即最小宽度（不小于 80 DIP），标题永不被裁，拖列边界（表头竖线）即改宽度，全选表格后双击任一数据列分隔线按本页数据整表自适应；表头/单元格/行号右键菜单支持隐藏列、冻结、排序、按单元格值筛选，以及按格式复制/导出单元格、整行、整列、框选区域或整页（均带表头）；始终使用只读连接。
+- **SQL 工作台**：Basic / Advanced 双模式与独立结果区（Basic 单结果，Advanced 多结果 tab 且 tab 条可横向滚动、双击重命名、逐个关闭）；字段多选与拖动排序（列顺序即 SELECT 顺序，拖动与选择即时重写 SELECT；Basic 弹窗编辑不回写条件栏）、WHERE 高级条件、ORDER BY 排序面板、多语句编辑与补全、分页、按 kind 分开保存/加载常用查询（Advanced 加载仅替换草稿）、CSV/XLSX/JSON/Markdown 导出、自动刷新、SQL 工作区恢复（`sql_session`）；结果表是 Excel 风格：`#` 全局行号列（宽度随本页最大行号位数自动）、表头显示主键图标与列类型、点列头选中整列（Shift 连续扩选）、拖动列即重排 SELECT、可冻结前若干列；列宽按整条表头（图标+列名+类型+菜单按钮）测量，默认宽度即最小宽度（不小于 80 DIP），标题永不被裁，拖列边界（表头竖线）即改宽度，全选表格后双击任一数据列分隔线按本页数据整表自适应；表头/单元格/行号右键菜单支持隐藏列、冻结、排序、按单元格值筛选，以及按格式复制/导出单元格、整行、整列、框选区域或整页（均带表头）；始终使用只读连接。
 - **原始报文旁路**：每次 socket Read 与连接事件进入内存 Hub，可在 Log Viewer 查看；可选写入与库文件同规则轮转的 `logs_*.log`。
 
 ## 环境要求
@@ -58,7 +58,7 @@ go build -o bin\simclient.exe .\cmd\simclient
 goreleaser build --snapshot --clean
 ```
 
-应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.6`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
+应用版本固定写在 `main.go` 的 `version` 字段（当前 `0.0.7`），是本项目唯一的版本来源；手工 `go build`、GoReleaser 快照与 CI Release 构建都直接使用它。GitHub Actions 会用该值创建 `v<version>` 发布标签，标签只是发布标识，不会反向覆盖应用版本。修改版本只需改 `main.go`；GoReleaser 自身的快照版本只用于其构建元数据，不参与 About 显示。
 
 `goreleaser build --snapshot` 的产物位于 `dist/`：`windows-amd64_windows_amd64_v1/tcp-log-collector.exe`、`linux-amd64_linux_amd64_v1/tcp-log-collector`、`darwin-arm64_darwin_arm64_v8.0/tcp-log-collector`。CI 发布时 `goreleaser release` 还会生成平台归档与校验和并上传到 GitHub Release。
 
@@ -108,7 +108,7 @@ GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.g
 
 | 路径 | 说明 |
 |---|---|
-| `<程序目录>\data\config.json` | 唯一配置文件：设置 + 连接 + 常用查询 + PLC 变量 |
+| `<程序目录>\data\config.json` | 唯一配置文件：设置 + 连接 + 常用查询 + PLC 变量 + SQL 工作区 |
 | `<程序目录>\data\app-logs\app_YYYYMMDD.log` | 应用日志，按天轮转，默认保留 14 天 |
 | `<程序目录>\data\logs\logs_YYYYMMDD_HHMMSS.db` | SQLite 库文件 |
 | `<程序目录>\data\logs\logs_YYYYMMDD_HHMMSS.log` | Log Viewer「Write to log」原始报文日志 |
@@ -121,7 +121,7 @@ GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.g
 
 ## 配置
 
-`data\config.json` 同时保存设置、外观/显示偏好、连接列表、常用查询与 PLC 变量配置，任何界面修改都会原子写回。主要默认值：
+`data\config.json` 同时保存设置、外观/显示偏好、连接列表、常用查询、PLC 变量配置与 SQL Explorer 当前工作区（Basic 条件、Advanced 草稿与当前模式，不保存查询结果或结果 tabs），任何界面修改都会原子写回。主要默认值：
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
@@ -132,6 +132,7 @@ GoReleaser 构建通过 `-X` 链接 feed、公钥与 production 标记（见 `.g
 | `log.level` / `log.keep_days` | `info` / 14 | 应用日志级别与保留天数 |
 | `wal_autocheckpoint` | 500 | WAL 自动 checkpoint 页数 |
 | `sql_explorer.timeout_seconds` / `max_rows` | 30 / 10000 | SQL 超时与最大返回行数 |
+| `sql_session` | 未保存时省略 | SQL 工作区：`mode`、`basic`（文件/表/字段/WHERE/ORDER BY/LIMIT）与 `advance.draft`，不含结果、分页或 tabs |
 | `log_viewer.max_rows` | 500 | Log Viewer 列表与内存保留行数（50–5000） |
 | `language` | `en` | 界面语言（内置 `en` / `zh`；已保存的值优先） |
 | `update_channel` | `stable` | 更新通道：`stable`（跳过 alpha/beta/nightly 与 prerelease）/ `test`（全部包含） |

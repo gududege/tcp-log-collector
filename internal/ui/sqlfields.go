@@ -325,32 +325,30 @@ func moveFieldOrder(order []string, rows []int, to int) ([]string, bool) {
 	return next, true
 }
 
-// sqlFieldsCell renders the second row's first column: the SELECT field multi-select box,
-// using the same composite box frame as WHERE / ORDER BY.
-func (a *App) sqlFieldsCell(c *myui.Context, labelWidth float32) myui.Element {
+// sqlFieldsCell renders the SELECT field multi-select box in the Basic condition row,
+// using the same composite frame as WHERE / ORDER BY.
+func (a *App) sqlFieldsCell(c *myui.Context) myui.Element {
 	s := &a.sql
 	t := c.Theme()
 	display := a.sqlFieldsDisplay()
-	var field myui.Element
-	optionInline(c, labelWidth, a.t(Label_Field_SQLSelect), func() myui.Element {
-		var btn myui.Element
-		field, btn, _ = a.sqlQueryFieldFrame(c, "sql-select-fields", lucide.List, a.t(Label_Field_SQLSelect), func() myui.Element {
-			return myui.Text(c, display).FontSize(12).Grow(1).Shrink(1).SingleLine().
-				TruncateMiddle().TextColor(t.Text).ContentTransition(motionText)
-		})
-		field.KeepFocus().Cursor(myui.CursorPointer).
-			Label(a.t(Label_Field_SQLSelect)).Tooltip(display)
-		if btn.Clicked() {
-			s.fieldsOpen = !s.fieldsOpen
-		} else if field.Clicked() {
-			s.fieldsOpen = !s.fieldsOpen
-		}
-		if s.fieldsOpen {
-			field.Border(1, t.Accent)
-		} else if field.Hovered() {
-			field.Border(1, t.Accent)
-		}
-		return field
+	var field, btn myui.Element
+	field, btn, _ = a.sqlQueryFieldFrame(c, "sql-select-fields", lucide.List, a.t(Label_Field_SQLSelect), a.t(Label_Caption_SQLFields), func() myui.Element {
+		return myui.Text(c, display).FontSize(12).FontWeight(600).Grow(1).Shrink(1).SingleLine().
+			TruncateMiddle().TextColor(t.Text).ContentTransition(motionText)
+	})
+	field.Grow(11).Shrink(1).MinWidth(t.Rem(9))
+	field.KeepFocus().Cursor(myui.CursorPointer).
+		Label(a.t(Label_Field_SQLSelect)).Tooltip(display)
+	if btn.Clicked() {
+		s.fieldsOpen = !s.fieldsOpen
+	} else if field.Clicked() {
+		s.fieldsOpen = !s.fieldsOpen
+	}
+	if s.fieldsOpen || field.Hovered() {
+		field.Border(1, t.Accent)
+	}
+	field.Children(func() {
+		myui.Icon(c, lucide.ChevronDown()).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
 	})
 	return field
 }

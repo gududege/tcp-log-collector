@@ -57,16 +57,29 @@ func naturalRow(c *myui.Context, fn func()) myui.Element {
 // clearly in every palette. Behavior (keyboard, radio group, Changed) is the
 // stock SegmentedBase.
 func segmented(c *myui.Context, selected *int, labels ...string) myui.Element {
+	return segmentedWithHeight(c, selected, 0, labels...)
+}
+
+// segmentedWithHeight is segmented with an optional fixed track height, used by
+// rows whose other controls share a fixed height; the segments stretch and
+// center their labels inside it.
+func segmentedWithHeight(c *myui.Context, selected *int, height float32, labels ...string) myui.Element {
 	t := c.Theme()
 	parts := myui.SegmentedBase(c, selected, len(labels))
 	track := parts.Track
 	track.AlignItems(myui.Stretch).Padding(t.Space(0.5)).Gap(t.Space(0.5)).
 		Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
+	if height > 0 {
+		track.Height(height)
+	}
 	segRadius := max(t.Radius-t.Space(0.5), 0)
 	track.Children(func() {
 		for i, label := range labels {
 			chosen := i == *selected
 			seg := parts.Segment(i).Padding(t.Space(1), t.Space(3)).Radius(segRadius)
+			if height > 0 {
+				seg.AlignItems(myui.Center).Justify(myui.Center)
+			}
 			switch {
 			case chosen:
 				seg.Background(t.Accent)
@@ -160,16 +173,12 @@ func mutedText(c *myui.Context, s string) myui.Element {
 	return myui.Text(c, s).TextColor(c.Theme().TextMuted)
 }
 
-func sectionTitle(c *myui.Context, s string) myui.Element {
-	t := c.Theme()
-	return myui.Text(c, s).FontSize(t.FontSize+3).Bold().
-		Role(myui.RoleHeading).Level(2).
-		Margin(t.Space(3), 0, t.Space(1), 0)
-}
-
+// card is the shared content card, with the same face, padding and gap as the
+// SQL Explorer's cards so every page reads as one surface.
 func card(c *myui.Context, fn func()) myui.Element {
 	t := c.Theme()
-	return myui.Column(c).Padding(t.Space(3)).Gap(t.Space(1)).
+	return myui.Column(c).FillWidth().Padding(t.Space(1.5), t.Space(2.5)).
+		Gap(t.Space(1.25)).
 		Background(t.Surface).Radius(t.Radius).
 		Border(1, t.Border).
 		Children(fn)
@@ -223,34 +232,6 @@ func optionFieldStatus(c *myui.Context, label, description, err string, build fu
 	return root
 }
 
-// optionInline is a compact field for page toolbar rows: fixed-width label on the left, control on the right,
-// so side-by-side fields start their controls at the same position. Controls stretch within the field group;
-// the caller sets Grow/Width on the group itself (toolbar rows do not wrap).
-func optionInline(c *myui.Context, labelWidth float32, label string, build func() myui.Element) myui.Element {
-	t := c.Theme()
-	row := myui.Row(c).FillWidth().AlignItems(myui.Center).Gap(t.Space(1.5))
-	row.Children(func() {
-		caption := myui.Text(c, label).Width(labelWidth).Shrink(0).
-			TextAlign(myui.Start).SingleLine()
-		build().Grow(1).Shrink(1).MinWidth(0).LabelledBy(caption)
-	})
-	return row
-}
-
-// statCard shows one metric (title + value + description). The value uses tabular numbers,
-// and sizes follow the theme font size.
-func (a *App) statCard(c *myui.Context, label, value, hint string) {
-	t := c.Theme()
-	card(c, func() {
-		mutedText(c, label).FontSize(t.FontSize - 1).SingleLine()
-		a.dataText(myui.Text(c, value).FontSize(t.FontSize + 9).Bold().SingleLine()).
-			ContentTransition(motionRoll)
-		if hint != "" {
-			mutedText(c, hint).FontSize(t.FontSize - 2).SingleLine()
-		}
-	})
-}
-
 // kv shows a "label: value" row. The value may wrap; the caller provides a Tooltip when it is too long.
 func kv(c *myui.Context, label, value string) {
 	t := c.Theme()
@@ -260,16 +241,22 @@ func kv(c *myui.Context, label, value string) {
 	})
 }
 
-// emptyState is the shared empty state for pages: icon + description + optional action button.
+// emptyState is the shared empty state for pages: a soft accent icon in a
+// circle, one sentence, and the action that fills the page. It matches the SQL
+// result area's empty state.
 func emptyState(c *myui.Context, icon *myui.SVG, text string, actionLabel string, action func()) {
 	t := c.Theme()
 	root := myui.Column(c).FillWidth().Grow(1).AlignItems(myui.Center).Justify(myui.Center).
-		Gap(t.Space(2)).Padding(t.Space(4)).Transition(motionFade)
+		Gap(t.Space(1.25)).Padding(t.Space(4)).Transition(motionSwap)
 	root.Children(func() {
-		myui.Icon(c, icon).Size(32, 32).TextColor(t.TextMuted)
-		mutedText(c, text).FontSize(t.FontSize).TextAlign(myui.Center).Wrap()
+		myui.Row(c).Size(52, 52).AlignItems(myui.Center).Justify(myui.Center).
+			Radius(26).Background(t.Accent.Alpha(0.10)).Children(func() {
+			myui.Icon(c, icon).Size(24, 24).TextColor(t.Accent)
+		})
+		myui.Text(c, text).FontSize(t.FontSize).FontWeight(600).TextColor(t.Text).
+			TextAlign(myui.Center).Wrap()
 		if action != nil && actionLabel != "" {
-			if actionButton(c, actionLabel).Clicked() {
+			if accentButton(c, actionLabel, nil).Clicked() {
 				action()
 			}
 		}

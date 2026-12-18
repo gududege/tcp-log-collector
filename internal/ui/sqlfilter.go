@@ -85,7 +85,9 @@ func (a *App) applySQLFilter() {
 	f.open = false
 	s.where = expr
 	a.regenerateSQL()
-	s.page = 1
+	if tab := a.activeSQLTab(); tab != nil {
+		tab.page = 1
+	}
 	a.runSQL(true)
 }
 

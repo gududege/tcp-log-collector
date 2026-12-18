@@ -79,41 +79,54 @@ func TestRawLogTableRenders(t *testing.T) {
 func TestSQLEditorFillsWideWindow(t *testing.T) {
 	tt := wideSQLWindow(t)
 
-	table, ok := tt.Find("查询结果")
+	table, ok := tt.AccessByRole(myui.RoleTable, "查询结果")
 	if !ok {
 		t.Fatalf("query results table not found: %v", tt.Texts())
 	}
 	// 2400 - 220 sidebar - 32 content padding - card padding leaves ~2100 DIP.
-	if table.W <= 1800 {
-		t.Errorf("result table is %.1f DIP wide in a 2400 DIP window; SQL Explorer should fill it", table.W)
+	if table.Bounds.W <= 1800 {
+		t.Errorf("result table is %.1f DIP wide in a 2400 DIP window; SQL Explorer should fill it", table.Bounds.W)
 	}
 }
 
-// TestSQLQueryGridStaysCapped verifies the query conditions stay a readable form
-// on a wide screen: the grid stops at its own measure, so the third column does
-// not run off to the far right, while the result table above fills the page.
-func TestSQLQueryGridStaysCapped(t *testing.T) {
+// TestSQLQueryConditionsAndButtonsShareRow verifies the Basic condition fields and the
+// Query action share one row and fill the wide page.
+func TestSQLQueryConditionsAndButtonsShareRow(t *testing.T) {
 	tt := wideSQLWindow(t)
 
-	fields, ok := tt.Find("字段")
+	fields, ok := tt.Access("字段")
 	if !ok {
-		t.Fatalf("fields label not found: %v", tt.Texts())
+		t.Fatalf("fields field not found: %v", tt.Texts())
 	}
-	where, ok := tt.Find("WHERE")
+	where, ok := tt.AccessByRole(myui.RoleTextField, "WHERE")
 	if !ok {
-		t.Fatalf("WHERE label not found: %v", tt.Texts())
+		t.Fatalf("WHERE input not found: %v", tt.Texts())
 	}
-	order, ok := tt.Find("ORDER BY")
+	order, ok := tt.AccessByRole(myui.RoleTextField, "ORDER BY")
 	if !ok {
-		t.Fatalf("ORDER BY label not found: %v", tt.Texts())
+		t.Fatalf("ORDER BY input not found: %v", tt.Texts())
+	}
+	query, ok := tt.AccessByRole(myui.RoleButton, "查询")
+	if !ok {
+		t.Fatalf("query button not found: %v", tt.Texts())
 	}
 
-	if !(fields.X < where.X && where.X < order.X) {
-		t.Errorf("query fields should stay left to right: %.1f %.1f %.1f", fields.X, where.X, order.X)
+	if !(fields.Bounds.X < where.Bounds.X && where.Bounds.X < order.Bounds.X &&
+		order.Bounds.X < query.Bounds.X) {
+		t.Errorf("query row should go fields/WHERE/ORDER BY then query: %.1f %.1f %.1f %.1f",
+			fields.Bounds.X, where.Bounds.X, order.Bounds.X, query.Bounds.X)
 	}
-	// Uncapped, the third column would start around 1670 DIP; the Rem(72) grid
-	// cap puts it near 1020.
-	if order.X >= 1300 {
-		t.Errorf("ORDER BY starts at %.1f DIP in a 2400 DIP window; the query grid should be capped", order.X)
+	rowCenter := func(b myui.Rect) float32 { return b.Y + b.H/2 }
+	baseY := rowCenter(fields.Bounds)
+	for name, b := range map[string]myui.Rect{
+		"WHERE": where.Bounds, "ORDER BY": order.Bounds, "查询": query.Bounds,
+	} {
+		if d := rowCenter(b) - baseY; d > 4 || d < -4 {
+			t.Errorf("%s should share the conditions row: center offset %.1f", name, d)
+		}
+	}
+	// On a wide window the condition fields expand instead of stopping at a cap.
+	if order.Bounds.X < 1300 {
+		t.Errorf("ORDER BY starts at %.1f DIP in a 2400 DIP window; the row should fill the width", order.Bounds.X)
 	}
 }

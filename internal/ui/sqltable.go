@@ -56,10 +56,12 @@ func sqlCopyFormatLabel(f sqlCopyFormat) string {
 	}
 }
 
-// sqlRowNumberCell renders the "#" column: the row's absolute number in the paged result, so paging
-// continues the numbering instead of restarting it on every page.
-func (a *App) sqlRowNumberCell(c *myui.Context, row int) {
-	s := &a.sql
+// sqlRowNumberCellFor renders the row-number cell for the tab captured when the table was built.
+func (a *App) sqlRowNumberCellFor(tabID int, c *myui.Context, row int) {
+	s := a.sqlTabByID(tabID)
+	if s == nil {
+		return
+	}
 	n := int64(row) + 1
 	if s.result.Page > 1 && s.result.PageSize > 0 {
 		n += int64(s.result.Page-1) * int64(s.result.PageSize)
@@ -83,19 +85,20 @@ func (a *App) sqlDataCell(c *myui.Context, text string, numeric bool) myui.Eleme
 
 // sqlCellContent wraps a cell's text in a row that spans the cell, so the column separator can sit
 // on the column boundary: a single-line text clips its own drawing at its box, while this row only
-// meets the cell's clip, which reaches the boundary.
+// meets the cell's clip, which reaches the boundary. It fills the cell vertically because the SQL
+// result table uses a fixed RowHeight, leaving no vertical cell padding for the separator to span.
 func sqlCellContent(c *myui.Context, build func() myui.Element) myui.Element {
 	t := c.Theme()
-	row := myui.Row(c).FillWidth().AlignItems(myui.Center)
+	row := myui.Row(c).FillWidth().FillHeight().AlignItems(myui.Center)
 	row.Children(func() {
 		build().Grow(1).Shrink(1).MinWidth(0)
 	})
 	row.Draw(func(p *myui.Painter, r myui.Rect) {
 		p.Fill(myui.Rect{
 			X: r.X + r.W + t.Space(2.5) - 0.5,
-			Y: r.Y - t.Space(1.5),
+			Y: r.Y,
 			W: 1,
-			H: r.H + 2*t.Space(1.5),
+			H: r.H,
 		}, t.Border, 0)
 	})
 	return row
@@ -119,7 +122,7 @@ func sqlHeaderDivider(c *myui.Context, cell myui.Element) {
 // for any other column), the name, the type at the trailing end, and a button that opens the same
 // menu as a right-click. The native header has a fixed height, so there is no second line.
 func (a *App) sqlHeaderCell(c *myui.Context, cell myui.Element, col int) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	// Every header ends with the same rule, including the "#" column's.
 	sqlHeaderDivider(c, cell)
 	if col <= 0 || col > len(s.result.Columns) {
@@ -128,8 +131,8 @@ func (a *App) sqlHeaderCell(c *myui.Context, cell myui.Element, col int) {
 	t := c.Theme()
 	name := s.result.Columns[col-1].Name
 	typ := s.result.Columns[col-1].Type
-	pk := sqlColumnInfo(s.columns, name).PK
-	color, icon := t.Success, lucide.Hash()
+	pk := sqlColumnInfo(a.sql.columns, name).PK
+	color, icon := t.TextMuted, lucide.Hash()
 	if pk {
 		color, icon = t.Accent, lucide.Key()
 	}
@@ -142,7 +145,11 @@ func (a *App) sqlHeaderCell(c *myui.Context, cell myui.Element, col int) {
 			myui.Text(c, name).SingleLine().Bold().TextColor(t.Text).Shrink(1).MinWidth(0)
 			if typ != "" {
 				// The type follows the name after one space; the menu button keeps to the end.
-				myui.Text(c, typ).SingleLine().FontSize(t.FontSize-3).TextColor(color).Shrink(0)
+				typeColor := t.TextMuted
+				if pk {
+					typeColor = t.Accent
+				}
+				myui.Text(c, typ).SingleLine().FontSize(t.FontSize - 3).TextColor(typeColor).Shrink(0)
 			}
 			myui.Spacer(c).Grow(1)
 			a.sqlHeaderMenuButton(c, col)
@@ -156,7 +163,7 @@ func (a *App) sqlHeaderCell(c *myui.Context, cell myui.Element, col int) {
 
 // sqlHeaderMenuButton draws the header's menu affordance: the same menu as a right-click.
 func (a *App) sqlHeaderMenuButton(c *myui.Context, col int) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	t := c.Theme()
 	id := s.result.Columns[col-1].Name
 	if s.headerMenus == nil {
@@ -183,7 +190,7 @@ func (a *App) sqlHeaderMenuButton(c *myui.Context, col int) {
 // selectSQLColumnFromHeader turns a header click into a column selection: a plain click selects the
 // column, Shift extends the range from the previously clicked one.
 func (a *App) selectSQLColumnFromHeader(name string, mods myui.Modifiers) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	from := name
 	if mods&myui.Shift != 0 && s.colSelAnchor != "" {
 		from = s.colSelAnchor
@@ -195,7 +202,7 @@ func (a *App) selectSQLColumnFromHeader(name string, mods myui.Modifiers) {
 
 // sqlHeaderMenu builds a column header's menu, shared by a right-click and the header's menu button.
 func (a *App) sqlHeaderMenu(c *myui.Context, m *myui.Menu, col int) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if col < 0 || col > len(s.result.Columns) {
 		return // past the last column: no menu
 	}
@@ -244,10 +251,10 @@ func (a *App) sqlHeaderMenu(c *myui.Context, m *myui.Menu, col int) {
 	a.sqlExportSubmenu(m, a.t(Label_Button_Export), block)
 
 	m.Separator()
-	if m.Item(a.t(Label_Menu_SortAscending)).Disabled(s.parseWarn).Chosen() {
+	if m.Item(a.t(Label_Menu_SortAscending)).Disabled(a.sql.parseWarn || !s.fromBasic).Chosen() {
 		a.sortSQLColumn(name, "ASC")
 	}
-	if m.Item(a.t(Label_Menu_SortDescending)).Disabled(s.parseWarn).Chosen() {
+	if m.Item(a.t(Label_Menu_SortDescending)).Disabled(a.sql.parseWarn || !s.fromBasic).Chosen() {
 		a.sortSQLColumn(name, "DESC")
 	}
 }
@@ -272,7 +279,7 @@ func (a *App) sqlCellMenu(c *myui.Context, m *myui.Menu, row, col int) {
 				}
 			}
 		})
-		sel.Disabled(a.sql.parseWarn)
+		sel.Disabled(a.sql.parseWarn || !a.activeSQLTab().fromBasic)
 	}
 }
 
@@ -302,7 +309,7 @@ func (a *App) sqlExportSubmenu(m *myui.Menu, label string, block sqlBlock) {
 // before a right-click opens its menu, so the selection already describes it; the clicked cell is
 // only the fallback for an empty selection.
 func (a *App) sqlSelectedBlock(clickRow, clickCol int) sqlBlock {
-	s := &a.sql
+	s := a.activeSQLTab()
 	rows := make([]int, 0, len(s.result.Rows))
 	for row := range s.resultSelection.All() {
 		if row >= 0 && row < len(s.result.Rows) {
@@ -323,7 +330,7 @@ func (a *App) sqlSelectedBlock(clickRow, clickCol int) sqlBlock {
 // sqlBlockColumns maps the table's chosen column IDs back to result column indices, in display
 // order. SelectedColumns leaves out the "#" row-header column.
 func (a *App) sqlBlockColumns() []int {
-	s := &a.sql
+	s := a.activeSQLTab()
 	ids := s.rows.SelectedColumns()
 	if len(ids) == 0 {
 		return nil
@@ -342,7 +349,7 @@ func (a *App) sqlBlockColumns() []int {
 
 // sqlAllRowsSelected reports whether every row of the result page is part of the selection.
 func (a *App) sqlAllRowsSelected() bool {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if len(s.result.Rows) == 0 {
 		return false
 	}
@@ -364,8 +371,9 @@ func (a *App) sqlColumnSelection() bool {
 
 // sqlColumnIsSelected reports whether the column is part of the chosen block.
 func (a *App) sqlColumnIsSelected(name string) bool {
+	tab := a.activeSQLTab()
 	for _, i := range a.sqlBlockColumns() {
-		if a.sql.result.Columns[i].Name == name {
+		if tab.result.Columns[i].Name == name {
 			return true
 		}
 	}
@@ -374,7 +382,7 @@ func (a *App) sqlColumnIsSelected(name string) bool {
 
 // sqlPageRows returns every row index of the current page.
 func (a *App) sqlPageRows() []int {
-	rows := make([]int, len(a.sql.result.Rows))
+	rows := make([]int, len(a.activeSQLTab().result.Rows))
 	for i := range rows {
 		rows[i] = i
 	}
@@ -383,7 +391,7 @@ func (a *App) sqlPageRows() []int {
 
 // sqlAllColumnIndexes returns every result column index.
 func (a *App) sqlAllColumnIndexes() []int {
-	cols := make([]int, len(a.sql.result.Columns))
+	cols := make([]int, len(a.activeSQLTab().result.Columns))
 	for i := range cols {
 		cols[i] = i
 	}
@@ -392,7 +400,7 @@ func (a *App) sqlAllColumnIndexes() []int {
 
 // sqlBlockColumnInfo projects the block's columns for the exporters and encoders.
 func (a *App) sqlBlockColumnInfo(block sqlBlock) []QueryColumn {
-	s := &a.sql
+	s := a.activeSQLTab()
 	cols := make([]QueryColumn, 0, len(block.cols))
 	for _, i := range block.cols {
 		if i >= 0 && i < len(s.result.Columns) {
@@ -404,7 +412,7 @@ func (a *App) sqlBlockColumnInfo(block sqlBlock) []QueryColumn {
 
 // sqlBlockRows projects the block's rows onto its columns, so the encoders index positionally.
 func (a *App) sqlBlockRows(block sqlBlock) [][]string {
-	s := &a.sql
+	s := a.activeSQLTab()
 	rows := make([][]string, 0, len(block.rows))
 	for _, row := range block.rows {
 		if row < 0 || row >= len(s.result.Rows) {
@@ -436,7 +444,7 @@ func (a *App) exportSQLBlock(f sqlExportFormat, block sqlBlock) {
 	if len(cols) == 0 || len(rows) == 0 {
 		return
 	}
-	a.exportSQLSubset(f, cols, rows, a.sql.tableSel)
+	a.exportSQLSubset(f, cols, rows, a.sqlExportTableName())
 }
 
 // encodeSQLClipboard renders a block for the clipboard, always including the column names.
@@ -489,11 +497,11 @@ func tsvCell(s string) string {
 // the one the query bar builds. The last column stays: hiding it would empty the field selection,
 // which the field picker reads as SELECT * and would bring every column back.
 func (a *App) canHideSQLColumn(name string) bool {
-	s := &a.sql
-	if s.parseWarn || len(s.columns) == 0 || len(s.result.Columns) <= 1 {
+	tab := a.activeSQLTab()
+	if a.sql.parseWarn || !tab.fromBasic || len(a.sql.columns) == 0 || len(tab.result.Columns) <= 1 {
 		return false
 	}
-	for _, col := range s.columns {
+	for _, col := range a.sql.columns {
 		if strings.EqualFold(col.Name, name) {
 			return true
 		}
@@ -504,7 +512,7 @@ func (a *App) canHideSQLColumn(name string) bool {
 // hideSQLColumn drops the column from the SELECT list, keeping the order the result shows. Hiding a
 // frozen column takes it out of the frozen run, so the run still covers the same columns.
 func (a *App) hideSQLColumn(name string) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	for i, col := range s.result.Columns {
 		if col.Name != name {
 			continue
@@ -520,7 +528,7 @@ func (a *App) hideSQLColumn(name string) {
 	for _, col := range s.result.Columns {
 		order = append(order, col.Name)
 	}
-	s.fieldOrder = order
+	a.sql.fieldOrder = order
 	a.toggleSQLField(name, false)
 }
 
@@ -565,7 +573,7 @@ func sqlSortTermColumn(term string) string {
 // filterSQLCell appends a condition on the clicked cell's value to WHERE and re-runs the query.
 // LIKE matches the value anywhere in the cell, which is what a one-click filter on text means.
 func (a *App) filterSQLCell(col, row int, op string) {
-	s := &a.sql
+	s := a.activeSQLTab()
 	if col < 0 || col >= len(s.result.Columns) || row < 0 || row >= len(s.result.Rows) {
 		return
 	}
@@ -579,14 +587,39 @@ func (a *App) filterSQLCell(col, row int, op string) {
 		// is text, never SQL syntax.
 		expr += " " + sqlTextLiteral(value)
 	}
-	if where := strings.TrimSpace(s.where); where != "" {
-		// The existing condition may contain a top-level OR: keep its meaning intact.
-		s.where = "(" + where + ") AND " + expr
+	if where := strings.TrimSpace(a.sql.where); where != "" {
+		// Wrap an existing top-level OR so the appended AND applies to the whole condition;
+		// conditions without a top-level OR keep the direct AND form.
+		if sqlWhereHasTopLevelOr(where) {
+			a.sql.where = "(" + where + ") AND " + expr
+		} else {
+			a.sql.where = where + " AND " + expr
+		}
 	} else {
-		s.where = expr
+		a.sql.where = expr
 	}
 	a.regenerateSQL()
 	a.runSQL(true)
+}
+
+// sqlWhereHasTopLevelOr reports whether the WHERE expression has an OR outside parentheses.
+func sqlWhereHasTopLevelOr(where string) bool {
+	depth := 0
+	for _, tok := range sqlScanTokens(where) {
+		switch tok.Text {
+		case "(":
+			depth++
+		case ")":
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && !tok.Quoted && strings.EqualFold(tok.Text, "OR") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sqlTextLiteral quotes a value as a SQL text literal.

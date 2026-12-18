@@ -11,7 +11,7 @@ import (
 // columns), and only a leading run of columns is frozen.
 func TestSQLResultColumnsLeadWithRowNumber(t *testing.T) {
 	app := &App{}
-	app.sql.result.Columns = []QueryColumn{{Name: "id"}, {Name: "descr"}, {Name: "extra"}}
+	app.activeSQLTab().result.Columns = []QueryColumn{{Name: "id"}, {Name: "descr"}, {Name: "extra"}}
 
 	cols := app.sqlResultColumns()
 	if len(cols) != 4 {
@@ -34,7 +34,7 @@ func TestSQLResultColumnsLeadWithRowNumber(t *testing.T) {
 	}
 
 	// Freezing pins a leading run: the "#" column and the first two data columns.
-	app.sql.frozenCols = 2
+	app.activeSQLTab().frozenCols = 2
 	cols = app.sqlResultColumns()
 	for i, col := range cols {
 		if got, want := col.Frozen, i <= 2; got != want {

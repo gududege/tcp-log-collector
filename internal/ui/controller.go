@@ -107,10 +107,12 @@ type TableColumn struct {
 	PK   bool
 }
 
-// SavedQuery is a favorite query saved on the SQL page.
+// SavedQuery is a favorite query saved on the SQL page. Kind is "basic" or
+// "advanced" and scopes both its name space and its Load list.
 type SavedQuery struct {
 	Name string
 	SQL  string
+	Kind string
 }
 
 // ErrQueryExists indicates that the query name already exists when saving.
@@ -232,12 +234,16 @@ type Controller interface {
 	Tables(ctx context.Context, file string) ([]string, error)
 	// TableColumns returns a table's column info (name, type, primary key flag).
 	TableColumns(ctx context.Context, file, table string) ([]TableColumn, error)
-	// SaveQuery saves a favorite query; returns ErrQueryExists if the name already exists.
-	SaveQuery(ctx context.Context, name, stmt string) error
-	// DeleteSavedQuery removes a saved query by name.
-	DeleteSavedQuery(ctx context.Context, name string) error
-	// SavedQueries returns all saved queries (sorted by name).
+	// SaveQuery saves a favorite query of the given kind; returns ErrQueryExists if the name already exists in that kind.
+	SaveQuery(ctx context.Context, kind, name, stmt string) error
+	// DeleteSavedQuery removes a saved query of the given kind by name.
+	DeleteSavedQuery(ctx context.Context, kind, name string) error
+	// SavedQueries returns all saved queries of both kinds (sorted by kind then name).
 	SavedQueries(ctx context.Context) ([]SavedQuery, error)
+	// SQLSession returns the persisted Basic/Advanced SQL Explorer workspace.
+	SQLSession() config.SQLSession
+	// SaveSQLSession persists the workspace without results or result tabs.
+	SaveSQLSession(session config.SQLSession) error
 
 	Settings() Settings
 	SaveSettings(s Settings) error

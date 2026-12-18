@@ -75,53 +75,105 @@ func (a *App) connectionsView(c *myui.Context) {
 	).Fill().Grow(1).SplitReset(28)
 }
 
-// connectionListPane renders the connection list on the left.
+// connectionListPane renders the connection list on the left: a pane header
+// with the new-connection action, then one selectable card per connection.
 func (a *App) connectionListPane(c *myui.Context) {
 	s := &a.conn
 	t := c.Theme()
 	pending := s.pendingAction != ""
-	// Leave space on the right for the splitter: neither the list buttons nor "New connection" touch the edge.
-	myui.Column(c).FillHeight().Gap(t.Space(1)).Padding(0, t.Space(3), 0, 0).Children(func() {
-		myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			myui.Text(c, a.t(Label_Page_Connections)).
-				FontSize(t.FontSize + 1).Bold().
-				Role(myui.RoleHeading).Level(2)
+
+	// Leave space on the right for the splitter: the header and the list cards
+	// do not touch it.
+	myui.Column(c).FillHeight().Gap(t.Space(1.25)).Padding(0, t.Space(3), 0, 0).Children(func() {
+		sectionHeadTrailing(c, lucide.Network(), a.t(Label_Page_Connections), func() {
+			tagChip(c, fmt.Sprint(len(s.list)))
 			myui.Spacer(c).Grow(1)
-			if actionButton(c, a.t(Label_Button_NewConnection)).
+			if accentButton(c, a.t(Label_Button_NewConnection), lucide.Plus()).
 				Disabled(pending).Clicked() {
 				a.newConnectionDraft()
 			}
 		})
+
 		myui.Scroll(c).Fill().Grow(1).Children(func() {
-			myui.Column(c).Gap(t.Space(0.5)).Children(func() {
+			myui.Column(c).Gap(t.Space(1)).Children(func() {
 				if len(s.list) == 0 {
 					emptyState(c, lucide.Network(), a.t(Hint_NoConnections),
 						a.t(Label_Button_NewConnection), func() { a.newConnectionDraft() })
 					return
 				}
 				for _, conn := range s.list {
-					label := fmt.Sprintf(a.t(Fmt_ConnectionListItem), conn.Name, a.stateLabel(conn.Status))
-					// Buttons no longer stretch indefinitely with the panel; beyond the cap they stay left-aligned with trailing space.
-					btn := myui.Button(c, label).FillWidth().MaxWidth(t.Rem(22)).Label(conn.Name)
-					if conn.ID == s.selected {
-						btn = btn.Background(t.Accent).TextColor(t.AccentText)
-					}
-					if btn.Clicked() && !pending {
-						a.selectConnection(conn)
-					}
+					a.connectionListItem(c, conn, pending)
 				}
 			})
 		})
 	})
 }
 
-// connectionEditorPane renders the edit form and runtime state on the right.
+// connectionListItem is one connection in the list: its state as a tinted pill,
+// its name and destination, in a card that takes the accent while it is the one
+// being edited.
+func (a *App) connectionListItem(c *myui.Context, conn Connection, pending bool) {
+	s := &a.conn
+	t := c.Theme()
+	selected := conn.ID == s.selected
+
+	color := t.TextMuted
+	switch conn.Status {
+	case "running", "connected":
+		color = t.Success
+	case "connecting", "backoff":
+		color = t.Warning
+	}
+	destination := connectionDestination(conn)
+
+	item := myui.ButtonBase(c).
+		Label(fmt.Sprintf(a.t(Fmt_ConnectionListItem), conn.Name, a.stateLabel(conn.Status))).
+		FillWidth().AlignItems(myui.Center).Gap(t.Space(1.5)).
+		Padding(t.Space(1.25), t.Space(1.5)).Radius(t.Radius).
+		Border(1, t.Border.Alpha(0)).Transition(motionColor)
+	switch {
+	case selected:
+		item.Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.40))
+	case item.Hovered():
+		item.Background(t.SurfaceHover)
+	}
+	if item.Clicked() && !pending {
+		a.selectConnection(conn)
+	}
+	item.Children(func() {
+		myui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
+			myui.Text(c, conn.Name).FontWeight(600).SingleLine().
+				Shrink(1).MinWidth(0).Tooltip(conn.Name)
+			mutedText(c, destination).FontSize(t.FontSize - 2).SingleLine().
+				TruncateMiddle().Tooltip(destination)
+		})
+		statusChip(c, a.stateLabel(conn.Status), color)
+		myui.Icon(c, lucide.ChevronRight()).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+	})
+}
+
+// connectionDestination returns the address a connection listens on or dials.
+func connectionDestination(conn Connection) string {
+	if conn.Type == "client" {
+		if addr := strings.TrimSpace(conn.RemoteAddr); addr != "" {
+			return addr
+		}
+		return fmt.Sprintf("%s:%d", conn.RemoteIP, conn.RemotePort)
+	}
+	if addr := strings.TrimSpace(conn.LocalAddr); addr != "" {
+		return addr
+	}
+	return fmt.Sprintf("%s:%d", conn.LocalIP, conn.LocalPort)
+}
+
+// connectionEditorPane renders the edit form and runtime state on the right. The
+// body is keyed by connection so switching one crossfades the other out.
 func (a *App) connectionEditorPane(c *myui.Context) {
 	s := &a.conn
 	t := c.Theme()
 	myui.Scroll(c).Fill().Grow(1).Children(func() {
 		// Add distance between all controls in the editor and the splitter (left padding).
-		myui.Column(c).Gap(t.Space(2)).Padding(0, 0, 0, t.Space(4)).Children(func() {
+		myui.Column(c).FillWidth().Gap(t.Space(2)).Padding(0, 0, 0, t.Space(4)).Children(func() {
 			if !s.editing {
 				emptyState(c, lucide.Network(), a.t(Hint_ConnectionList), "", nil)
 				return
@@ -130,92 +182,106 @@ func (a *App) connectionEditorPane(c *myui.Context) {
 			running := a.selectedConnectionRunning()
 			pending := s.pendingAction != ""
 
-			myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+			body := myui.Column(c).FillWidth().Key(s.draft.ID).Gap(t.Space(2)).Transition(motionSwap)
+			body.Children(func() {
 				title := a.t(Label_Section_EditConnection)
 				if s.isNew {
 					title = a.t(Label_Button_NewConnection)
 				}
-				myui.Text(c, title).FontSize(t.FontSize + 2).Bold().
-					Role(myui.RoleHeading).Level(2)
-				myui.Text(c, fmt.Sprintf(a.t(Fmt_ConnectionID), s.draft.ID)).
-					FontSize(t.FontSize - 2).TextColor(t.TextMuted)
-				myui.Spacer(c).Grow(1)
-				if running {
-					myui.Text(c, a.t(Hint_ConnectionRunning)).
-						FontSize(t.FontSize - 1).TextColor(t.Warning)
-				}
-			})
-
-			if s.err != "" {
-				myui.Text(c, s.err).FontSize(t.FontSize - 1).TextColor(t.Danger).Wrap().
-					Role(myui.RoleAlert)
-			}
-			if s.msg != "" {
-				myui.Text(c, s.msg).FontSize(t.FontSize - 1).TextColor(t.Success).Wrap()
-			}
-
-			a.connectionGeneralForm(c, running, pending)
-			a.connectionEndpointForm(c, running, pending)
-			a.connectionRuntimeView(c)
-
-			// Action buttons: all disabled while pending, with a Spinner shown.
-			// Laid out in a single non-wrapping row; when the window is too narrow, the button group scrolls horizontally instead of wrapping into multiple rows.
-			myui.ScrollHorizontal(c).FillWidth().MinWidth(0).Shrink(1).Children(func() {
-				myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-					// mygo's Clicked() is always false while disabled,
-					// so the Disabled argument is itself the click guard; no extra check is needed.
-					if actionButton(c, a.t(Label_Button_SaveConnection)).
-						Disabled(running || pending).Clicked() {
-						a.saveConnection()
-					}
-					if !s.isNew {
-						if running {
-							if actionButton(c, a.t(Label_Button_StopConnection)).
-								Disabled(pending).Clicked() {
-								a.stopConnection(s.draft.ID)
+				myui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+					iconTile(c, lucide.Cable(), 34, 16)
+					myui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
+						myui.Text(c, title).FontSize(t.FontSize + 2).FontWeight(600).
+							Role(myui.RoleHeading).Level(2).SingleLine()
+						myui.Row(c).Gap(t.Space(1)).AlignItems(myui.Center).Children(func() {
+							tagChip(c, fmt.Sprintf(a.t(Fmt_ConnectionID), s.draft.ID))
+							if running {
+								statusChip(c, a.stateLabel("running"), t.Success)
 							}
-						} else {
-							if actionButton(c, a.t(Label_Button_StartConnection)).
-								Disabled(pending).Clicked() {
-								a.startConnection(s.draft.ID)
-							}
-						}
-						if actionButton(c, a.t(Label_Button_DeleteConnection)).
-							Disabled(running || pending).Clicked() {
-							s.deleteOpen = true
-						}
-					}
-					if actionButton(c, a.t(Label_Button_Cancel)).
-						Disabled(pending).Clicked() {
-						a.clearConnectionEditor()
-					}
-					if pending {
-						myui.Spinner(c).Label(a.t(Hint_Loading))
-						mutedText(c, a.t(Hint_Loading)).FontSize(t.FontSize - 2)
-					}
+						})
+					})
 				})
-			})
 
-			// Delete confirmation: only the confirm-button branch performs the deletion; Escape does not.
-			if s.deleteOpen {
-				if myui.AlertDialog(c, &s.deleteOpen,
-					a.t(Label_Dialog_DeleteConnection),
-					fmt.Sprintf(a.t(Msg_ConfirmDeleteConnection), s.draft.Name, s.draft.ID),
-					a.t(Label_Button_Cancel),
-					a.t(Label_Button_DeleteConnection),
-				) == 1 {
-					a.deleteConnection(s.draft.ID)
+				if running {
+					myui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(myui.Center).Children(func() {
+						myui.Icon(c, lucide.Lock()).Size(12, 12).TextColor(t.Warning).Shrink(0)
+						myui.Text(c, a.t(Hint_ConnectionRunning)).FontSize(t.FontSize - 2).
+							TextColor(t.Warning).SingleLine()
+					})
 				}
-			}
+				if s.err != "" {
+					noticeStrip(c, s.err, true)
+				}
+				if s.msg != "" {
+					noticeStrip(c, s.msg, false)
+				}
+
+				a.connectionParamsCard(c, running, pending)
+				a.connectionRuntimeView(c)
+
+				// Action buttons: all disabled while pending, with a Spinner shown.
+				// A single non-wrapping row; on a narrow window the group scrolls
+				// horizontally instead of wrapping.
+				myui.ScrollHorizontal(c).FillWidth().MinWidth(0).Shrink(1).Children(func() {
+					myui.Row(c).Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+						// mygo's Clicked() is always false while disabled, so the
+						// Disabled argument is itself the click guard.
+						if accentButton(c, a.t(Label_Button_SaveConnection), lucide.Save()).
+							Disabled(running || pending).Clicked() {
+							a.saveConnection()
+						}
+						if !s.isNew {
+							if running {
+								if secondaryButton(c, a.t(Label_Button_StopConnection), lucide.Square()).
+									Disabled(pending).Clicked() {
+									a.stopConnection(s.draft.ID)
+								}
+							} else {
+								if secondaryButton(c, a.t(Label_Button_StartConnection), lucide.Play()).
+									Disabled(pending).Clicked() {
+									a.startConnection(s.draft.ID)
+								}
+							}
+							if dangerButton(c, a.t(Label_Button_DeleteConnection), lucide.Trash()).
+								Disabled(running || pending).Clicked() {
+								s.deleteOpen = true
+							}
+						}
+						if ghostButton(c, a.t(Label_Button_Cancel), nil).
+							Disabled(pending).Clicked() {
+							a.clearConnectionEditor()
+						}
+						if pending {
+							myui.Spinner(c).Label(a.t(Hint_Loading))
+							mutedText(c, a.t(Hint_Loading)).FontSize(t.FontSize - 2)
+						}
+					})
+				})
+
+				// Delete confirmation: only the confirm-button branch performs
+				// the deletion; Escape does not.
+				if s.deleteOpen {
+					if myui.AlertDialog(c, &s.deleteOpen,
+						a.t(Label_Dialog_DeleteConnection),
+						fmt.Sprintf(a.t(Msg_ConfirmDeleteConnection), s.draft.Name, s.draft.ID),
+						a.t(Label_Button_Cancel),
+						a.t(Label_Button_DeleteConnection),
+					) == 1 {
+						a.deleteConnection(s.draft.ID)
+					}
+				}
+			})
 		})
 	})
 }
 
-// connectionGeneralForm renders name/type/protocol/autostart.
-func (a *App) connectionGeneralForm(c *myui.Context, running, pending bool) {
+// connectionParamsCard holds the name/type/protocol/autostart and the endpoint
+// parameters as two groups in one card, separated by a rule.
+func (a *App) connectionParamsCard(c *myui.Context, running, pending bool) {
 	s := &a.conn
 	disabled := running || pending
 	card(c, func() {
+		sectionHead(c, lucide.SlidersHorizontal(), a.t(Label_Section_ConnectionParams))
 		optionForm(c, func() {
 			optionFieldError(c, a.t(Label_Field_Name), s.fieldErr["name"], func() myui.Element {
 				return myui.TextInput(c, &s.draft.Name).
@@ -238,14 +304,9 @@ func (a *App) connectionGeneralForm(c *myui.Context, running, pending bool) {
 					Label(a.t(Label_Field_AutostartWithApp)).Disabled(disabled)
 			})
 		})
-	})
-}
 
-// connectionEndpointForm renders endpoints and reconnect/idle parameters.
-func (a *App) connectionEndpointForm(c *myui.Context, running, pending bool) {
-	s := &a.conn
-	disabled := running || pending
-	card(c, func() {
+		myui.Divider(c)
+
 		optionForm(c, func() {
 			if s.draft.Type == "client" {
 				optionFieldError(c, a.t(Label_Field_RemoteIP), s.fieldErr["remote_ip"], func() myui.Element {
@@ -288,30 +349,44 @@ func (a *App) connectionRuntimeView(c *myui.Context) {
 	if !ok {
 		return
 	}
+	t := c.Theme()
 	card(c, func() {
-		kv(c, a.t(Label_Field_State), a.stateLabel(conn.Status))
-		if conn.Type == "server" {
-			kv(c, a.t(Label_Field_ListenAddr), conn.LocalAddr)
-		} else {
-			kv(c, a.t(Label_Field_RemoteAddr), conn.RemoteAddr)
-			if conn.LastError != "" {
-				kv(c, a.t(Label_Field_LastError), conn.LastError)
+		sectionHead(c, lucide.Activity(), a.t(Label_Section_Runtime))
+		myui.Grid(c).Columns(2).GapX(t.Space(2)).GapY(t.Space(1.5)).Children(func() {
+			definition(c, a.t(Label_Field_State), a.stateLabel(conn.Status))
+			if conn.Type == "server" {
+				definition(c, a.t(Label_Field_ListenAddr), conn.LocalAddr)
+			} else {
+				definition(c, a.t(Label_Field_RemoteAddr), conn.RemoteAddr)
+				if conn.LastError != "" {
+					definition(c, a.t(Label_Field_LastError), conn.LastError)
+				}
+				if !conn.NextRetryAt.IsZero() {
+					definition(c, a.t(Label_Field_NextRetry), formatTime(conn.NextRetryAt))
+				}
 			}
-			if !conn.NextRetryAt.IsZero() {
-				kv(c, a.t(Label_Field_NextRetry), formatTime(conn.NextRetryAt))
-			}
-		}
-		kv(c, a.t(Label_Stat_ActiveConns), fmt.Sprintf("%d", conn.ActiveConns))
-		kv(c, a.t(Label_Stat_Received), formatCount(conn.ReceivedTotal))
-		kv(c, a.t(Label_Stat_ConnErrors), formatCount(conn.ConnErrors))
+			definition(c, a.t(Label_Stat_ActiveConns), fmt.Sprintf("%d", conn.ActiveConns))
+			definition(c, a.t(Label_Stat_Received), formatCount(conn.ReceivedTotal))
+			definition(c, a.t(Label_Stat_ConnErrors), formatCount(conn.ConnErrors))
+		})
 	})
 
 	if conn.Type == "server" && len(conn.Peers) > 0 {
-		sectionTitle(c, a.t(Label_Section_RemoteClients))
 		card(c, func() {
-			for _, p := range conn.Peers {
-				kv(c, p.RemoteAddr, fmt.Sprintf(a.t(Fmt_PeerStats),
-					formatCount(p.Received), formatTime(p.ConnectedAt)))
+			sectionHeadTrailing(c, lucide.Users(), a.t(Label_Section_RemoteClients), func() {
+				tagChip(c, fmt.Sprint(len(conn.Peers)))
+			})
+			for i, p := range conn.Peers {
+				if i > 0 {
+					myui.Divider(c)
+				}
+				myui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
+					myui.Text(c, p.RemoteAddr).FontWeight(600).Grow(1).Shrink(1).MinWidth(0).
+						SingleLine().TruncateMiddle().Tooltip(p.RemoteAddr)
+					mutedText(c, fmt.Sprintf(a.t(Fmt_PeerStats),
+						formatCount(p.Received), formatTime(p.ConnectedAt))).
+						FontSize(t.FontSize - 2).SingleLine()
+				})
 			}
 		})
 	}

@@ -37,3 +37,33 @@ func TestDashboardRefreshesAfterFocusLoss(t *testing.T) {
 		t.Fatalf("data did not update automatically after focus loss (refresh chain broken): %v", tt.Texts())
 	}
 }
+
+// TestDashboardRateHistoryKeepsRecentSamples verifies the receive-rate history
+// behind the dashboard sparkline: one sample per status refresh, capped at
+// dashRateSamples with the newest sample kept at the end.
+func TestDashboardRateHistoryKeepsRecentSamples(t *testing.T) {
+	f := &fakeController{
+		status: Status{Running: true, DBFile: "logs.db", QueueCap: 100, QueueLen: 50, ReceivedRate: 1},
+	}
+	app, tt, _ := newUIForTest(t, f)
+	tt.Frame()
+
+	total := dashRateSamples + 5
+	for i := 1; i <= total; i++ {
+		f.mu.Lock()
+		f.status.ReceivedRate = float64(i)
+		f.mu.Unlock()
+		tt.Advance(statusRefreshInterval)
+		tt.Frame()
+	}
+
+	if got := len(app.dash.rates); got != dashRateSamples {
+		t.Fatalf("rate history length = %d, want %d", got, dashRateSamples)
+	}
+	if got, want := app.dash.rates[len(app.dash.rates)-1], float64(total); got != want {
+		t.Errorf("newest rate sample = %v, want %v", got, want)
+	}
+	if !tt.HasText("50 / 100") {
+		t.Errorf("queue backlog is not displayed: %v", tt.Texts())
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"tcp-log-collector/internal/config"
 	"tcp-log-collector/internal/updatefeed"
@@ -136,8 +137,8 @@ func (a *App) settingsUpdateView(c *myui.Context) {
 		s.channelIdx = updateChannelIndex(a.ctrl.Settings().UpdateChannel)
 	}
 
-	sectionTitle(c, a.t(Label_Section_Update))
 	card(c, func() {
+		sectionHead(c, lucide.RefreshCw(), a.t(Label_Section_Update))
 		optionForm(c, func() {
 			optionField(c, a.t(Label_Field_UpdateChannel), func() myui.Element {
 				return naturalRow(c, func() {
@@ -170,15 +171,15 @@ func (a *App) settingsUpdateView(c *myui.Context) {
 		})
 
 		if s.notice != "" {
-			mutedText(c, s.notice).FontSize(t.FontSize - 2).Wrap()
+			noticeStrip(c, s.notice, false)
 		}
 
 		if !s.enabled {
 			return
 		}
 
-		myui.Row(c).Gap(t.Space(2)).AlignItems(myui.Center).Children(func() {
-			check := actionButton(c, a.t(Label_Button_CheckUpdate))
+		myui.Row(c).Gap(t.Space(1.5)).AlignItems(myui.Center).Children(func() {
+			check := secondaryButton(c, a.t(Label_Button_CheckUpdate), lucide.RefreshCw())
 			if s.checking || s.installing || s.installed {
 				check.Disabled(true)
 			}
@@ -187,7 +188,7 @@ func (a *App) settingsUpdateView(c *myui.Context) {
 			}
 
 			if s.available != nil && !s.installed {
-				install := actionButton(c, a.t(Label_Button_InstallUpdate))
+				install := accentButton(c, a.t(Label_Button_InstallUpdate), lucide.Download())
 				if s.installing {
 					install.Disabled(true)
 				}
@@ -198,7 +199,7 @@ func (a *App) settingsUpdateView(c *myui.Context) {
 			}
 
 			if s.installed {
-				restart := actionButton(c, a.t(Label_Button_RestartNow))
+				restart := accentButton(c, a.t(Label_Button_RestartNow), lucide.RotateCcw())
 				if a.restart == nil {
 					restart.Disabled(true)
 				}
@@ -402,6 +403,9 @@ func (a *App) acceptUpdatePrompt() {
 	s.promptOpen = false
 	if s.available == nil {
 		return
+	}
+	if a.page == PageSQLExplorer {
+		a.flushSQLSessionSave()
 	}
 	a.page = PageSettings
 	a.pageSel = pageIDs[PageSettings]

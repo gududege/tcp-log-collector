@@ -211,15 +211,16 @@ func (b *Backend) Stop() {
 	_ = b.app.Stop()
 }
 
-// SaveQuery saves a favorite query to config.json; returns ErrQueryExists if the name already exists.
-func (b *Backend) SaveQuery(ctx context.Context, name, stmt string) error {
+// SaveQuery saves a favorite query of the given kind to config.json; returns
+// ErrQueryExists if the name already exists in that kind.
+func (b *Backend) SaveQuery(ctx context.Context, kind, name, stmt string) error {
 	b.mu.Lock()
 	closed := b.closed
 	b.mu.Unlock()
 	if closed {
 		return errors.New("controller stopped")
 	}
-	if err := b.app.SaveQuery(name, stmt); err != nil {
+	if err := b.app.SaveQuery(kind, name, stmt); err != nil {
 		if errors.Is(err, config.ErrQueryExists) {
 			return ErrQueryExists
 		}
@@ -228,25 +229,25 @@ func (b *Backend) SaveQuery(ctx context.Context, name, stmt string) error {
 	return nil
 }
 
-// SavedQueries returns all saved queries (sorted by name).
+// SavedQueries returns all saved queries of both kinds (sorted by kind then name).
 func (b *Backend) SavedQueries(ctx context.Context) ([]SavedQuery, error) {
 	list := b.app.SavedQueries()
 	out := make([]SavedQuery, 0, len(list))
 	for _, q := range list {
-		out = append(out, SavedQuery{Name: q.Name, SQL: q.SQL})
+		out = append(out, SavedQuery{Name: q.Name, SQL: q.SQL, Kind: q.Kind})
 	}
 	return out, nil
 }
 
-// DeleteSavedQuery removes a saved query by name from config.json.
-func (b *Backend) DeleteSavedQuery(ctx context.Context, name string) error {
+// DeleteSavedQuery removes a saved query of the given kind by name from config.json.
+func (b *Backend) DeleteSavedQuery(ctx context.Context, kind, name string) error {
 	b.mu.Lock()
 	closed := b.closed
 	b.mu.Unlock()
 	if closed {
 		return errors.New("controller stopped")
 	}
-	return b.app.DeleteSavedQuery(name)
+	return b.app.DeleteSavedQuery(kind, name)
 }
 
 // resolveDB resolves a file name to an absolute path under the data directory.
@@ -852,6 +853,21 @@ func (b *Backend) Settings() Settings {
 			StatusBarMode:  cfg.UIStatusBarMode,
 		},
 	}
+}
+
+// SQLSession returns a copy of the persisted SQL Explorer workspace.
+func (b *Backend) SQLSession() config.SQLSession { return b.app.SQLSession() }
+
+// SaveSQLSession persists the SQL Explorer workspace (conditions, Advanced
+// draft and mode) through the shared config write path.
+func (b *Backend) SaveSQLSession(session config.SQLSession) error {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return errors.New("controller stopped")
+	}
+	return b.app.SaveSQLSession(session)
 }
 
 // SetLanguage persists the UI language (the UI applies the hot-swap immediately).

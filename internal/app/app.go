@@ -558,11 +558,11 @@ func (a *App) SetRotation(cronExpr string, maxSizeMB float64) error {
 	return nil
 }
 
-// SaveQuery validates and saves a saved query; a duplicate name returns
-// config.ErrQueryExists.
-func (a *App) SaveQuery(name, stmt string) error {
+// SaveQuery validates and saves a saved query of the given kind; a duplicate name
+// in the same kind returns config.ErrQueryExists.
+func (a *App) SaveQuery(kind, name, stmt string) error {
 	return a.applyConfig(func(c *config.App) error {
-		return c.AddSavedQuery(name, stmt)
+		return c.AddSavedQuery(kind, name, stmt)
 	})
 }
 
@@ -573,10 +573,35 @@ func (a *App) SavedQueries() []config.SavedQuery {
 	return a.cfg.SavedQueryList()
 }
 
-// DeleteSavedQuery removes a saved query by name and persists the change.
-func (a *App) DeleteSavedQuery(name string) error {
+// SQLSession returns a copy of the persisted SQL Explorer workspace.
+func (a *App) SQLSession() config.SQLSession {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cfg.SQLSession == nil {
+		return config.SQLSession{}
+	}
+	return a.cfg.SQLSession.Clone()
+}
+
+// SaveSQLSession normalizes and persists the SQL Explorer workspace through
+// the shared config write path, replacing only the sql_session section.
+func (a *App) SaveSQLSession(session config.SQLSession) error {
+	if warnings := session.Normalize(); len(warnings) > 0 {
+		for _, w := range warnings {
+			a.logger.Warn("sql session normalized", "warning", w)
+		}
+	}
 	return a.applyConfig(func(c *config.App) error {
-		return c.RemoveSavedQuery(name)
+		copy := session.Clone()
+		c.SQLSession = &copy
+		return nil
+	})
+}
+
+// DeleteSavedQuery removes a saved query of the given kind by name and persists the change.
+func (a *App) DeleteSavedQuery(kind, name string) error {
+	return a.applyConfig(func(c *config.App) error {
+		return c.RemoveSavedQuery(kind, name)
 	})
 }
 
